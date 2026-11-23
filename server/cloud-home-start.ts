@@ -44,6 +44,9 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_BOT_BOX",
   // An ended Cloud started only for its owner's export: the server runs frozen (server/move-freeze.ts).
   "OMB_CLOUD_EXPORT_ONLY",
+  // Antigravity on Google's native CLI is opt-in per server (server/drivers/antigravity-cli-install.ts): the Admin or a
+  // test home sets it, and without the name here a Cloud home could never turn it on.
+  "OMB_ANTIGRAVITY_NATIVE_CLI",
 ]);
 export function serverEnvironmentAllowed(name: string): boolean {
   return SERVER_ENV_NAMES.has(name) || name.startsWith("LC_");
