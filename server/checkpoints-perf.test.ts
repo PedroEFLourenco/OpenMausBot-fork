@@ -865,6 +865,7 @@ describe("quiet", () => {
     let open = () => {};
     const held = new Promise<void>((done) => { open = done; });
     hooks.inject = args => args[0] === "add" ? { until: held } : undefined;
+    hooks.calls = [];
     const stopped = new AbortController();
     const reading = prime(bot, cwd, stopped.signal);
     await vi.waitFor(() => expect(subcommands()).toContain("add"));

@@ -1,5 +1,5 @@
 // Scripted provider fixture that exercises the REAL injected agents MCP proxy.
-import { splitChangedNote, splitLaunchNote } from "./launch-note.ts";
+import { effectiveInstructions, foldInstructionsNote, promptText, splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,8 +13,8 @@ type ScriptEntry = { key: string; match: string[]; repeat?: boolean; [field: str
 
 // Claude reads its MCP config and system prompt once at launch; the harness deletes both after the first turn.
 const launchFiles = new Map<string, string>();
-/** The volatile half this session holds now: from its launch note, then from each note that changed it. */
-let volatileNote: string | null = null;
+/** What the instructions notes this session received so far say, part by part (held-instructions.ts). */
+let heldNotes = new Map<string, string>();
 const readAtLaunch = (path: string) => {
   if (!launchFiles.has(path)) launchFiles.set(path, readFileSync(path, "utf8"));
   return launchFiles.get(path)!;
@@ -131,12 +131,10 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   }
   const agent = agentEnv(integration);
   const botId = agent.OMB_BOT_ID;
-  const launchNote = splitLaunchNote(prompt);
-  const changedNote = splitChangedNote(launchNote.prompt);
-  prompt = changedNote.prompt;
-  volatileNote = launchNote.note ?? changedNote.note ?? volatileNote;
+  heldNotes = foldInstructionsNote(heldNotes, promptText(prompt)) ?? heldNotes;
+  prompt = splitChangedNote(splitLaunchNote(prompt).prompt).prompt;
   const launchSystem = launch?.system ?? readAtLaunch(arg("--append-system-prompt-file"));
-  const system = volatileNote && typeof launchSystem === "string" ? `${launchSystem}\n\n${volatileNote}` : launchSystem;
+  const system = typeof launchSystem === "string" ? effectiveInstructions(launchSystem, heldNotes) : launchSystem;
   // Claude snapshots the launch-time system prompt; later instructions arrive in the user message.
   const turnContext = `${system}\n${JSON.stringify(prompt)}`;
   const resumed = turnContext.includes("Your downstream room requests have settled.");

@@ -268,13 +268,11 @@ describe("warm summaries for a Claude conversation", () => {
     expect(lower.compactCalls).toHaveLength(1);
   });
 
-  it("writes the summary ahead from 27k below the engine's own point, after the pause of a quick reply, and minutes later below that", async () => {
+  it("writes the summary ahead from 27k below the engine's own point, after the pause of a quick reply, and none below that", async () => {
     const below = setup({}, { tokens: 139_000 });
     below.finishTurn();
-    await below.advance(WARM_SUMMARY_IDLE_MS - 1);
+    await below.advance(WARM_SUMMARY_IDLE_MS * 3);
     expect(below.compactCalls).toEqual([]);
-    await below.advance(1);
-    expect(below.compactCalls).toHaveLength(1);
     const ahead = setup({}, { tokens: 141_465 });
     ahead.finishTurn();
     await ahead.advance(WARM_SUMMARY_SOON_MS - 1);

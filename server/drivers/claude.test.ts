@@ -1590,20 +1590,59 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(sent[2].endsWith("three")).toBe(true);
   });
 
-  it("still relaunches when the stable half of the prompt changes", async () => {
+  it("keeps the warm session when the stable half changes and sends only the changed part", async () => {
     await create();
     const dump = join(scratch, "stable.json");
+    const prompts = join(scratch, "stable-prompts.jsonl");
     process.env.FAKE_CLAUDE_DUMP = dump;
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const send = async (text: string, persona: string, memory: string) => {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({
+        threadId: "t-stable", text, system: `${persona}\n\n${memory}`, systemStable: persona, systemVolatile: memory,
+        systemParts: [
+          { id: "persona", label: "Identity", text: persona, volatile: false },
+          { id: "memory", label: "Memory", text: memory, volatile: true },
+        ],
+      });
+      await recorder.until((e) => e.type === "turn.completed");
+    };
 
-    await instance.adapter.sendTurn({ threadId: "t-stable", text: "one", system: "You are Testy.", systemStable: "You are Testy." });
-    await recorder.until((e) => e.type === "turn.completed");
-    const firstPid = JSON.parse(readFileSync(dump, "utf8")).pid;
+    await send("one", "You are Testy.", "Likes tea.");
+    const first = JSON.parse(readFileSync(dump, "utf8"));
+    await send("two", "You are Grumpy.", "Likes tea.");
+    await send("three", "You are Grumpy.", "Likes tea.");
+    const third = JSON.parse(readFileSync(dump, "utf8"));
 
-    recorder.events.length = 0;
-    await instance.adapter.sendTurn({ threadId: "t-stable", text: "two", system: "You are Grumpy.", systemStable: "You are Grumpy." });
-    await recorder.until((e) => e.type === "turn.completed");
+    expect(third.pid).toBe(first.pid);
+    expect(third.systemPromptFile).toBe('<part name="Identity">\nYou are Testy.\n</part>');
+    expect(third.systemPrompt).toBe("You are Grumpy.\n\nLikes tea.");
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content as string);
+    expect(sent[0]).toContain('<part name="Memory">\nLikes tea.\n</part>');
+    expect(sent[1]).toMatch(/^<system-reminder>\nThese parts of your instructions changed since this session started/);
+    expect(sent[1]).toContain('<part name="Identity">\nYou are Grumpy.\n</part>');
+    expect(sent[1]).not.toContain("Likes tea.");
+    expect(sent[1].endsWith("two")).toBe(true);
+    expect(sent[2]).toBe("three");
+  });
 
-    expect(JSON.parse(readFileSync(dump, "utf8")).pid).not.toBe(firstPid);
+  it("tells a session which parts of its instructions no longer apply", async () => {
+    await create();
+    const prompts = join(scratch, "removed-prompts.jsonl");
+    process.env.FAKE_CLAUDE_PROMPTS = prompts;
+    const send = async (text: string, parts: { id: string; label: string; text: string; volatile: boolean }[]) => {
+      recorder.events.length = 0;
+      await instance.adapter.sendTurn({ threadId: "t-removed", text, system: parts.map((p) => p.text).join(""), systemStable: "You are Testy.", systemParts: parts });
+      await recorder.until((e) => e.type === "turn.completed");
+    };
+    const persona = { id: "persona", label: "Identity", text: "You are Testy.", volatile: false };
+    await send("one", [persona, { id: "browser", label: "Browser", text: "Use the browser.", volatile: false }]);
+    await send("two", [persona]);
+
+    const sent = readFileSync(prompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).message.content as string);
+    expect(sent[0]).toBe("one");
+    expect(sent[1]).toContain('<part name="Browser">\nThis part no longer applies.\n</part>');
+    expect(sent[1]).not.toContain("You are Testy.");
   });
 
   it("launches a new session with only the stable half in the system prompt file, the volatile half in its first message", async () => {
@@ -3789,10 +3828,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const first = await instance.adapter.sendTurn({ threadId, text: "one", system: "Before.", systemStable: "Before." });
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
     const announced = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
-    const failed = await instance.adapter.sendTurn({ threadId, text: "two", system: "After.", systemStable: "After.", resumeCursor: announced });
+    // A new spawn contract closes the warm process; the next one resumes the conversation.
+    const failed = await instance.adapter.sendTurn({ threadId, text: "two", system: "After.", systemStable: "After.", effort: "high", resumeCursor: announced });
     expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === failed.turnId)).toMatchObject({ ok: false, cost: null });
     const launch = dumpedPid(dump);
-    const third = await instance.adapter.sendTurn({ threadId, text: "three", system: "After.", systemStable: "After.", resumeCursor: announced });
+    const third = await instance.adapter.sendTurn({ threadId, text: "three", system: "After.", systemStable: "After.", effort: "high", resumeCursor: announced });
     const thirdDone = await recorder.until((e) => e.type === "turn.completed" && e.turnId === third.turnId);
     expect(dumpedPid(dump)).toBe(launch);
     expect(JSON.parse(readFileSync(join(costState, `${announced}.json`), "utf8")).total).toBe(0.02);

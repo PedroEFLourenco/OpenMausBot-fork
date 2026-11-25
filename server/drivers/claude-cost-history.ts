@@ -73,11 +73,33 @@ export function restoredCostBase(
   current: ClaudeCostSnapshot,
   usage: { input: number; cacheRead: number; cacheWrite: number; output: number },
 ): number {
+  const { exact, inside } = costBases([{ total: 0, models: {} }, ...earlier], current, usage);
+  return exact ?? inside;
+}
+
+/** The running total a fork of a session (`--resume --fork-session`) started from, or null when the session's recorded
+ * states cannot tell. A fork always restores a session that already cost something, yet its `/compact` reports no usage
+ * of its own and its modelUsage need not cover the restored part, so "nothing restored" would book the session again. */
+export function forkCostBase(
+  earlier: readonly ClaudeCostSnapshot[],
+  current: ClaudeCostSnapshot,
+  usage: { input: number; cacheRead: number; cacheWrite: number; output: number },
+): number | null {
+  const { exact } = costBases(earlier, current, usage);
+  if (exact !== null) return exact;
+  const below = earlier.map((state) => state.total).filter((total) => total <= current.total);
+  return below.length ? Math.max(...below) : null;
+}
+
+function costBases(
+  states: readonly ClaudeCostSnapshot[],
+  current: ClaudeCostSnapshot,
+  usage: { input: number; cacheRead: number; cacheWrite: number; output: number },
+): { exact: number | null; inside: number } {
   const turn = [usage.input, usage.cacheRead, usage.cacheWrite, usage.output];
-  const nothing: ClaudeCostSnapshot = { total: 0, models: {} };
   let exact: number | null = null;
   let inside = 0;
-  for (const state of [nothing, ...earlier]) {
+  for (const state of states) {
     const within = Object.entries(state.models).every(([model, counts]) =>
       counts.every((n, i) => n <= (current.models[model]?.[i] ?? 0)));
     if (!within) continue;
@@ -88,5 +110,5 @@ export function restoredCostBase(
     const summed = turn.map((_, i) => growth.reduce((sum, counts) => sum + counts[i]!, 0));
     if (growth.some(isTurn) || isTurn(summed)) exact = state.total;
   }
-  return exact ?? inside;
+  return { exact, inside };
 }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, folderRefusal, prime, refusalReason, release, snapshot } from "./checkpoints.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -392,6 +392,18 @@ describe("refusals", () => {
     const { cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "one");
     expect(await snapshot(bot, cwd, "turn 2")).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("refuses a parent folder of several repositories, but not one repository or a repository with submodules", async () => {
+    const { cwd } = workspace();
+    mkdirSync(join(cwd, "one", ".git"), { recursive: true });
+    expect(await folderRefusal(cwd)).toBeNull();
+    mkdirSync(join(cwd, "two", ".git"), { recursive: true });
+    expect(await folderRefusal(cwd)).toMatch(/several repositories/);
+    expect(refusalReason(cwd)).toBeNull();
+    expect(await folderRefusal(join(cwd, "one"))).toBeNull();
+    mkdirSync(join(cwd, ".git"));
+    expect(await folderRefusal(cwd)).toBeNull();
   });
 
   it("refuses a symlink that resolves to the home folder", async () => {

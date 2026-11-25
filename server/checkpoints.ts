@@ -186,6 +186,22 @@ export function refusalReason(cwd: string): string | null {
   return null;
 }
 
+/** refusalReason, and a parent folder of several repositories: a snapshot before each turn would walk every one of them. */
+export async function folderRefusal(cwd: string): Promise<string | null> {
+  return refusalReason(cwd) ?? ((await holdsSeveralRepositories(resolve(cwd))) ? "checkpoints are not taken in a folder that holds several repositories: give the bot one of them as its folder" : null);
+}
+
+async function holdsSeveralRepositories(dir: string): Promise<boolean> {
+  if (existsSync(join(dir, ".git"))) return false;
+  let repositories = 0;
+  try {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && existsSync(join(dir, entry.name, ".git")) && ++repositories > 1) return true;
+    }
+  } catch {}
+  return false;
+}
+
 function shadowDir(botId: string, cwd: string): string {
   const key = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
   return join(CHECKPOINTS_DIR, botId, key);
@@ -776,8 +792,8 @@ async function collectObsolete(shadow: string, cwd: string, env: NodeJS.ProcessE
   }
 }
 
-function usableFolder(botId: string, cwd: string): { worktree: string; shadow: string } | null {
-  if (refusalReason(cwd) !== null) return null;
+async function usableFolder(botId: string, cwd: string): Promise<{ worktree: string; shadow: string } | null> {
+  if ((await folderRefusal(cwd)) !== null) return null;
   const folder = folderShadow(botId, cwd);
   return folder === null || disabledFolders.has(folder.shadow) ? null : folder;
 }
@@ -786,7 +802,7 @@ function usableFolder(botId: string, cwd: string): { worktree: string; shadow: s
 export async function snapshot(botId: string, cwd: string, label: string, signal?: AbortSignal, opts?: { pin?: string }): Promise<string | null> {
   if (signal?.aborted) return null;
   if (!(await gitAvailable())) return null;
-  const folder = usableFolder(botId, cwd);
+  const folder = await usableFolder(botId, cwd);
   if (folder === null) return null;
   const { worktree, shadow } = folder;
   try {
@@ -825,7 +841,7 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
  * Moves no ref, so the last snapshot stays the newest. Never throws; only a timeout changes anything for later snapshots. */
 export async function prime(botId: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted || !(await gitAvailable())) return false;
-  const folder = usableFolder(botId, cwd);
+  const folder = await usableFolder(botId, cwd);
   if (folder === null) return false;
   const { worktree, shadow } = folder;
   const env = gitEnv(shadow, worktree);
@@ -888,7 +904,7 @@ export interface CheckpointDiff {
 export async function diffWorkingTree(botId: string, cwd: string, fromHash: string, signal?: AbortSignal): Promise<CheckpointDiff | null> {
   if (signal?.aborted || !COMMIT_HASH.test(fromHash)) return null;
   if (!(await gitAvailable())) return null;
-  const folder = usableFolder(botId, cwd);
+  const folder = await usableFolder(botId, cwd);
   if (folder === null) return null;
   const { worktree, shadow } = folder;
   try {

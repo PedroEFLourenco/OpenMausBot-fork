@@ -33,8 +33,11 @@ function volatileInstructions(prompt: string, messages: WorldSnapshot["threads"]
     const content = envelope?.message?.content;
     if (envelope?.type !== "user" || envelope.message?.role !== "user" || typeof content !== "string") return "";
     if (messages.some(message => message.role === "user" && message.text === content)) return "";
-    const prefix = "<system-reminder>\nThis part of your instructions changed since this session started. It replaces the earlier copy:\n\n";
-    if (!content.startsWith(prefix)) return "";
+    const prefix = [
+      "<system-reminder>\nThis part of your instructions changed since this session started. It replaces the earlier copy:\n\n",
+      "<system-reminder>\nThese parts of your instructions changed since this session started. Each one replaces the part with the same name; a part not listed here is unchanged:\n\n",
+    ].find((candidate) => content.startsWith(candidate));
+    if (!prefix) return "";
     const closing = "\n</system-reminder>";
     const end = content.indexOf(closing, prefix.length);
     if (end === -1) return "";

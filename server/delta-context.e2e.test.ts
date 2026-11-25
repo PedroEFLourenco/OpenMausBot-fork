@@ -1146,14 +1146,17 @@ it("gives a delegated return the fresh session and replay it always had when the
   expect(count(f.prompt(f.turns().at(-1)), "SOUL_CHANGE_RESULT")).toBe(0);
 }), hostTimeout(90_000));
 
-it("keeps resuming an ordinary turn after a soul change, as before", () => fixture(async (f) => {
+it("keeps the warm session of an ordinary turn after a soul change and sends the new identity with the next message", () => fixture(async (f) => {
   await warmUp(f);
+  const launched = f.launches().length;
   await f.api(`/api/bots/${f.chief.id}`, { soul: "NEW_SOUL_MARK Always answer in German." }, "PATCH");
   f.plan[f.chief.id] = { reply: "Noted again." };
   await f.send("Second message.");
   await f.wait();
-  expect(f.launches().at(-1).resume).not.toBeNull();
-  expect(withoutTurnClock(f.prompt(f.turns().at(-1)))).toBe("Second message.");
+  expect(f.launches()).toHaveLength(launched);
+  const turn = f.turns().at(-1);
+  expect(turn.system).toContain("NEW_SOUL_MARK");
+  expect(withoutTurnClock(f.prompt(turn))).toBe("Second message.");
 }), hostTimeout(60_000));
 
 it("offers a steer written into a resume the provider then rejected on the next turn", () => fixture(async (f) => {

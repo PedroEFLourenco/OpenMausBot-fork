@@ -102,7 +102,7 @@
 //   FAKE_CLAUDE_RUN_BASH  1: a scripted Bash call without `output` runs its command (sh -c, in the CLI's folder and
 //     environment); FAKE_CLAUDE_SHELL_LOG  path: each such call appends {command, output}
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
-import { splitLaunchNote } from "./launch-note.ts";
+import { effectiveInstructions, foldInstructionsNote, promptText as messageText, splitChangedNote, splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -655,7 +655,7 @@ const armSteerGate = () => {
 };
 
 const promptText = (raw: JsonValue): string => {
-  const prompt = splitLaunchNote(raw).prompt;
+  const prompt = splitChangedNote(splitLaunchNote(raw).prompt).prompt;
   const m = prompt && typeof prompt === "object" && !Array.isArray(prompt) ? (prompt as { message?: { content?: unknown } }).message : undefined;
   return typeof m?.content === "string" ? m.content : "";
 };
@@ -833,13 +833,8 @@ const connectApps = (toolkits: string[]) => {
     is_error: Boolean(reply.error || reply.result?.isError), content: reply.result?.content ?? reply.error?.message ?? "" }] } });
 };
 
-let volatileNote: string | null = null;
-/** The volatile half of the instructions a user message carries (prompt-split.ts withVolatileNote), if any. */
-const volatileNoteIn = (prompt: JsonValue): string | null => {
-  const text = JSON.stringify(prompt);
-  const parsed = /<system-reminder>\\nThis part of your instructions (?:changes from turn to turn|changed since this session started)[^:]*:\\n\\n([\s\S]*?)\\n<\/system-reminder>/.exec(text);
-  return parsed ? (JSON.parse(`"${parsed[1]}"`) as string) : null;
-};
+/** What the instructions notes user messages carried so far say, part by part (held-instructions.ts). */
+let heldNotes = new Map<string, string>();
 
 const claudeFolder = () => process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || homedir(), ".claude");
 const transcriptFile = () => join(claudeFolder(), "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
@@ -927,14 +922,14 @@ const playTurn = (prompt: JsonValue, late = false) => {
   steeredMessages = [];
   // FAKE_CLAUDE_PROMPTS: every prompt this process receives, one JSON line each.
   if (process.env.FAKE_CLAUDE_PROMPTS) appendFileSync(process.env.FAKE_CLAUDE_PROMPTS, `${JSON.stringify(prompt)}\n`);
-  volatileNote = volatileNoteIn(prompt) ?? volatileNote;
+  heldNotes = foldInstructionsNote(heldNotes, messageText(prompt)) ?? heldNotes;
   const homeFiles = process.env.FAKE_CLAUDE_HOME_FILES === "1";
   const signedInAs = homeFiles ? homeSignIn() : undefined;
   if (!late && process.env.FAKE_CLAUDE_DUMP) {
     launchFiles ??= readLaunchFiles();
     // systemPrompt: what the model is instructed with, the system prompt file plus the
     // volatile half a user message carries (claude.ts keeps the file stable for the cache)
-    const systemPrompt = volatileNote && typeof launchFiles.systemPrompt === "string" ? `${launchFiles.systemPrompt}\n\n${volatileNote}` : launchFiles.systemPrompt;
+    const systemPrompt = typeof launchFiles.systemPrompt === "string" ? effectiveInstructions(launchFiles.systemPrompt, heldNotes) : launchFiles.systemPrompt;
     writeDumpAtomic(
       process.env.FAKE_CLAUDE_DUMP,
       JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles, systemPrompt, systemPromptFile: launchFiles.systemPrompt, ...(homeFiles ? { signedInAs } : {}) }, null, 2),

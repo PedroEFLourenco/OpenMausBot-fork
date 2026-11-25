@@ -121,6 +121,14 @@ export type InstanceConfigMap = Record<InstanceId, InstanceConfig>;
 /** `allowed-once` grants only the asked-about action; `unavailable` is the fail-closed default: no answerer, no action. */
 export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavailable";
 
+/** One section of a bot's system prompt. `label` names it to the model when it changes mid-session. */
+export interface SystemPromptPart {
+  id: string;
+  label: string;
+  text: string;
+  volatile: boolean;
+}
+
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
 export interface SendTurnInput {
   threadId: ThreadId;
@@ -172,6 +180,9 @@ export interface SendTurnInput {
   /** The team roster as it appears in systemStable. It changes whenever a bot is added, renamed or removed, so a per-thread
    * process keys on systemStable without it and a warm one gets a changed roster as a note (prompt-split.ts). */
   systemRoster?: string;
+  /** `system` part by part, in order; `volatile` parts make up systemVolatile. A per-thread process keeps the system prompt
+   * it launched with and gets only the parts that changed since, as a note on the next message. */
+  systemParts?: readonly SystemPromptPart[];
   /** The message tags teammates, so digest-based delivery must not suppress the mentions note even when it is unchanged. */
   mentionTurn?: boolean;
   /** The bot will likely browse, so a driver may load browser tools up front rather than behind tool search. */

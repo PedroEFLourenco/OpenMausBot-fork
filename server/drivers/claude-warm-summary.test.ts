@@ -23,14 +23,17 @@ describe("warm summary shape", () => {
   });
 
   it("reads the fork's session and usage, and says plainly why one failed", () => {
-    expect(parseWarmSummaryResult(JSON.stringify({
-      type: "result", is_error: false, result: "", session_id: "fork-1", total_cost_usd: 0.2,
+    const frame = JSON.stringify({
+      type: "result", is_error: false, result: "", session_id: "fork-1", total_cost_usd: 12.2,
       usage: { input_tokens: 4, cache_read_input_tokens: 150_000, cache_creation_input_tokens: 40, output_tokens: 2_400 },
-      modelUsage: { "claude-opus-5-5": { costUSD: 0.2 } },
-    }), "", 0, "live")).toEqual({
-      ok: true, session: "fork-1", sessionBefore: "live", input: 4, cacheRead: 150_000, cacheWrite: 40, output: 2_400, costUsd: 0.2,
-      model: "claude-opus-5-5", costTotal: 0.2, modelUsage: { "claude-opus-5-5": { costUSD: 0.2 } },
+      modelUsage: { "claude-opus-5-5": { costUSD: 12.2 } },
     });
+    expect(parseWarmSummaryResult(frame, "", 0, "live", [{ total: 3, models: {} }, { total: 12, models: {} }])).toEqual({
+      ok: true, session: "fork-1", sessionBefore: "live", input: 4, cacheRead: 150_000, cacheWrite: 40, output: 2_400, costUsd: 0.2,
+      model: "claude-opus-5-5", costTotal: 12.2, modelUsage: { "claude-opus-5-5": { costUSD: 12.2 } },
+    });
+    // With no recorded state of the session, its restored total cannot be told from the summary's own cost.
+    expect(parseWarmSummaryResult(frame, "", 0, "live")).toMatchObject({ ok: true, costUsd: null });
     expect(parseWarmSummaryResult(JSON.stringify({ type: "result", is_error: true, api_error: "usage_limit_reached", result: "limit" }), "", 0, "live"))
       .toEqual({ ok: false, reason: "the account's usage limit refused the summary", limit: true });
     expect(parseWarmSummaryResult(JSON.stringify({ type: "result", is_error: true, result: "Not enough messages to compact." }), "", 0, "live"))

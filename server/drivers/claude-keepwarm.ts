@@ -14,7 +14,7 @@
 // The CLI starts every command server in its MCP config as it launches, before any tool call, and the bot's own servers
 // are in that config (the tool list is part of the prefix). So a fork runs where the bot's turns run: in the bot box
 // where that is on, with the same plan a turn gets (forkSpawnOptions).
-import { claudeCostSnapshot, readCostHistory, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
+import { claudeCostSnapshot, forkCostBase, readCostHistory, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,7 +94,8 @@ export function forkUsage(frame: Record<string, unknown>, earlier: readonly Clau
     output: count(usage.output_tokens),
   };
   const state = claudeCostSnapshot(frame.total_cost_usd, frame.modelUsage);
-  const costUsd = state ? turnCostFromRunningTotal(state.total, restoredCostBase(earlier, state, tokens)) : null;
+  const restored = state ? forkCostBase(earlier, state, tokens) : null;
+  const costUsd = state && restored !== null ? turnCostFromRunningTotal(state.total, restored) : null;
   return { ...tokens, costUsd, model: models[0] ?? null };
 }
 

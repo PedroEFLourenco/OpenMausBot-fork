@@ -179,7 +179,9 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
       const at = deps.nativeCompactAt(target);
       if (at === undefined || contextTokens === undefined || contextTokens < Math.min(WARM_SUMMARY_MIN_TOKENS, at / 2)) return null;
       const point = at - NATIVE_COMPACT_HEADROOM;
-      return { way: "native", soon: contextTokens >= point - NATIVE_SOON_MARGIN, ahead: contextTokens >= point - NATIVE_AHEAD_MARGIN };
+      // Earlier than this, a summary costs a whole /compact and a cold relaunch that the conversation may never need.
+      if (contextTokens < point - NATIVE_AHEAD_MARGIN) return null;
+      return { way: "native", soon: contextTokens >= point - NATIVE_SOON_MARGIN, ahead: true };
     },
     hold: ({ botId, threadId }) => {
       if (deps.busy(botId, threadId)) return { reason: "the bot is busy", retry: true };

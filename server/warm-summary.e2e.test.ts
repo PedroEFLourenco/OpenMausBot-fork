@@ -154,10 +154,10 @@ it("Stop ends a turn that waits for a summary, and the next message is answered"
   expect(words(f.lastPrompt())).toContain("MSG-5 carry on");
 }), 120_000);
 
-it("a message sent during a summary the turn did not need is never held up by it", () => fixture({ FAKE_CLAUDE_CONTEXT_GROWTH: "100000:10000" }, async (f) => {
+it("a message sent during a summary the turn did not need is never held up by it", () => fixture({ FAKE_CLAUDE_CONTEXT_GROWTH: "125000:5000" }, async (f) => {
   for (const text of ["MSG-1 build the landing page", "MSG-2 make the title bold", "MSG-3 and the subtitle"]) await f.send(text);
   const session = f.task().resumeCursors.claude;
-  // 1/100 of 3 minutes: the summary starts after 1.8 s and runs for 6 s.
+  // 140k is 27k below where Claude Code would summarize: 1/100 of 10 s, so the summary starts after 0.1 s and runs for 6 s.
   await sleep(3_000);
   expect(f.compactDump()).not.toBeNull();
   const overtook = await f.send("MSG-4 what changed?");

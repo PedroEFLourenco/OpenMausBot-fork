@@ -113,6 +113,12 @@ export function mergeSkills(bundled: readonly BundledSkill[], user: readonly Bun
   return [...byId.values()];
 }
 
+/** The words trigger terms may match in a line the person did not type: harness notes ("[From …]", provenance-label.ts)
+ * and file paths are the app's text, not the author's. */
+export function authoredText(text: string): string {
+  return text.replace(/^\[From [^\]\n]*\]$/gmu, " ").replace(/(?:~|\.{1,2})?\/[^\s"'`)\]]+/g, " ");
+}
+
 export function selectBundledSkills(
   text: string,
   capabilities: Iterable<string>,

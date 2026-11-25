@@ -5,7 +5,44 @@
 // prompt" they record and drop it from "the prompt", so a test reads both as
 // the model receives them.
 const LAUNCH_NOTE = /^<system-reminder>\nThis part of your instructions changes from turn to turn, so it arrives here instead of in the system prompt\. It replaces any earlier copy:\n\n([\s\S]*?)\n<\/system-reminder>(?:\n\n)?/;
-const CHANGED_NOTE = /^<system-reminder>\nThis part of your instructions changed since this session started\. It replaces the earlier copy:\n\n([\s\S]*?)\n<\/system-reminder>(?:\n\n)?/;
+const CHANGED_NOTE = /^<system-reminder>\n(?:This part of your instructions changed since this session started\. It replaces the earlier copy|These parts of your instructions changed since this session started\. Each one replaces the part with the same name; a part not listed here is unchanged):\n\n([\s\S]*?)\n<\/system-reminder>(?:\n\n)?/;
+const ANY_NOTE = /<system-reminder>\n(This part of your instructions changes from turn to turn|This part of your instructions changed since this session started|These parts of your instructions changed since this session started)[^\n]*:\n\n([\s\S]*?)\n<\/system-reminder>/;
+const PART = /<part name="([^"]*)">\n([\s\S]*?)\n<\/part>/g;
+const PART_REMOVED = "This part no longer applies.";
+
+/** What the notes a conversation received so far say about its instructions, part by part after `held`: a part's text,
+ * PART_REMOVED for a part that no longer applies, "" for a note's whole body when it names no parts. Null when `text`
+ * carries no instructions note. */
+export function foldInstructionsNote(held: ReadonlyMap<string, string>, text: string): Map<string, string> | null {
+  const note = ANY_NOTE.exec(text);
+  if (!note) return null;
+  const next = new Map(held);
+  const parts = [...note[2]!.matchAll(PART)];
+  if (!parts.length) return next.set("", note[2]!);
+  for (const [, name, body] of parts) next.set(name!, body!);
+  return next;
+}
+
+/** The instructions as the model reads them: a system prompt file of named parts with every note applied, or the file
+ * followed by the latest notes when it names no parts. */
+export function effectiveInstructions(file: string, notes: ReadonlyMap<string, string>): string {
+  const parts = new Map([...file.matchAll(PART)].map(([, name, body]) => [name!, body!]));
+  const noted = [...notes].filter(([, body]) => body !== PART_REMOVED);
+  if (!parts.size) return noted.length ? `${file}\n\n${noted.map(([, body]) => body).join("\n\n")}` : file;
+  for (const [name, body] of notes) {
+    if (body === PART_REMOVED) parts.delete(name);
+    else parts.set(name, body);
+  }
+  return [...parts.values()].join("\n\n");
+}
+
+/** The text a user message carries, its text blocks joined. */
+export function promptText(prompt: unknown): string {
+  const content = (prompt as { message?: { content?: unknown } } | null)?.message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((block: { type?: unknown; text?: unknown }) => (block?.type === "text" && typeof block.text === "string" ? block.text : "")).join("");
+}
 
 function splitNote<T>(pattern: RegExp, prompt: T): { note: string | null; prompt: T } {
   const message = (prompt as { message?: { content?: unknown } } | null)?.message;

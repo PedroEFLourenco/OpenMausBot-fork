@@ -48,11 +48,10 @@ it("applies the bot's own alert and voice changes at once, refuses a stale Undo,
     const undo = (requestId: string, expected = 200) => api("POST", `/api/threads/${bot.threadId}/undo`, { requestId }, expected);
     expect(await undo(applied.at(-1)!.requestId, 409)).toMatchObject({ code: "changed-since" });
     expect((await control("wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "20")).status).toBe("settled");
-    const previousPid = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).pid;
     unlinkSync(gate);
     await control("send", "--bot", bot.id, "--task", bot.threadId, "--text", "Propose fresh preferences after the old cards expired.");
-    await expect.poll(() => JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).pid,
-      { timeout: 15_000 }).not.toBe(previousPid);
+    await expect.poll(() => JSON.stringify(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).prompt),
+      { timeout: 15_000 }).toContain("Propose fresh preferences after the old cards expired.");
     token = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
     const toggle = await propose({ notifications: false, speakReplies: true });
     const credential = (reason: string) => api("POST", "/api/internal/request-credential", {
