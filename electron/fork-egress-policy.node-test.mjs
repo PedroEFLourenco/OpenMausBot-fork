@@ -95,7 +95,7 @@ test("only the app's own pages have unknown hosts blocked in the desktop session
   assert.equal(isAppPage("https://accounts.google.com/signin"), false);
 });
 
-test("the nightly job runs prepare from a login shell, and follows the setting", () => {
+test("the nightly job runs prepare from a login shell, and follows the setting", async () => {
   const dir = scratch();
   const home = scratch();
   const calls = [];
@@ -105,15 +105,15 @@ test("the nightly job runs prepare from a login shell, and follows the setting",
     assert.match(plist, /cd '\/src\/my fork'/);
     assert.match(plist, /fork-update\.mjs prepare --nightly/);
     const run = (command, args) => calls.push([command, ...args]);
-    assert.equal(syncNightlyJob(dir, { home, platform: "darwin", run }), "off", "no source folder yet");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "off", "no source folder yet");
     updateForkSettings({ updates: { repo: "/src/fork" } }, dir);
-    assert.equal(syncNightlyJob(dir, { home, platform: "darwin", run }), "installed");
-    assert.equal(syncNightlyJob(dir, { home, platform: "darwin", run }), "on");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "installed");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "on");
     updateForkSettings({ updates: { nightly: false } }, dir);
-    assert.equal(syncNightlyJob(dir, { home, platform: "darwin", run }), "removed");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "removed");
     assert.equal(existsSync(join(home, "Library", "LaunchAgents", "com.openmausbot.fork-update.plist")), false);
     assert.ok(calls.some((call) => call[0] === "launchctl" && call[1] === "bootstrap"));
-    assert.equal(syncNightlyJob(dir, { home, platform: "linux", run }), "unsupported");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "linux", run }), "unsupported");
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });

@@ -3379,6 +3379,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Votre compte",
   "settings.page.app": "Cette app",
+  "settings.page.custom": "Réglages personnalisés",
   "settings.page.bots": "Vous et vos bots",
   "settings.page.browser": "Ce navigateur",
   "settings.page.data": "Données",

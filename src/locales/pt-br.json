@@ -10927,6 +10927,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Sua conta",
   "settings.page.app": "Este app",
+  "settings.page.custom": "Configurações personalizadas",
   "settings.page.bots": "Você e seus bots",
   "settings.page.browser": "Este navegador",
   "settings.page.data": "Dados",

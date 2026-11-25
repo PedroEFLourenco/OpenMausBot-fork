@@ -31,6 +31,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:plan","path":"Settings → Plan & billing","words":["plan","billing","subscription","invoice","receipt","payment","card","upgrade","trial","cancel","refund","usage & billing","mausbot cloud","weekly","limits"]},
   {"id":"page:app","path":"Settings → This app","words":["this app","updates","update","version","help","about","servers","your computers","environments","diagnostics","logs","tour"]},
   {"id":"page:general","path":"Settings → General","words":["general","language","typing","send","enter","notifications","sounds","startup","login","talk"],"advanced":true},
+  {"id":"page:custom","path":"Settings → Custom settings","words":["custom","custom settings","fork","update","updates","upstream","official","rollback","roll back","previous version","versions","privacy","network guard","guard","hosts","trackers","block","export","import","share bots","export bots","import bots","nightly"],"only":"the desktop app"},
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
   {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},

@@ -7627,6 +7627,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "あなたのアカウント",
   "settings.page.app": "このアプリ",
+  "settings.page.custom": "カスタム設定",
   "settings.page.bots": "あなたとボット",
   "settings.page.browser": "このブラウザ",
   "settings.page.data": "データ",

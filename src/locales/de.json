@@ -3643,6 +3643,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Dein Konto",
   "settings.page.app": "Diese App",
+  "settings.page.custom": "Eigene Einstellungen",
   "settings.page.bots": "Du und deine Bots",
   "settings.page.browser": "Dieser Browser",
   "settings.page.data": "Daten",

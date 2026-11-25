@@ -6725,6 +6725,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Twoje konto",
   "settings.page.app": "Ta aplikacja",
+  "settings.page.custom": "Ustawienia własne",
   "settings.page.bots": "Ty i Twoje boty",
   "settings.page.browser": "Ta przeglądarka",
   "settings.page.data": "Dane",

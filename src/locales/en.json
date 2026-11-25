@@ -11000,6 +11000,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Your account",
   "settings.page.app": "This app",
+  "settings.page.custom": "Custom settings",
   "settings.page.bots": "You and your bots",
   "settings.page.browser": "This browser",
   "settings.page.data": "Data",

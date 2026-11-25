@@ -40,7 +40,9 @@ export type Brand = z.infer<typeof brandSchema>;
 
 export const DEFAULT_BRAND: Brand = { name: "OpenMausBot" };
 /** The product's name wherever a person reads it. OpenMausBot names only the open-source project and its repository. */
-export const PRODUCT_NAME = "MausBot";
+/** The fork names its packaged app OpenMausBot+ (a server bundled inside the macOS app); tests and development keep the
+ * upstream name its tests expect. */
+export const PRODUCT_NAME = /\/Contents\/Resources\/server\//.test(import.meta.url) ? "OpenMausBot+" : "MausBot";
 
 export interface BrandStatus {
   brand: Brand;

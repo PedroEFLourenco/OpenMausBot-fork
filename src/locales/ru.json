@@ -6786,6 +6786,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Ваш аккаунт",
   "settings.page.app": "Это приложение",
+  "settings.page.custom": "Особые настройки",
   "settings.page.bots": "Вы и ваши боты",
   "settings.page.browser": "Этот браузер",
   "settings.page.data": "Данные",

@@ -65,7 +65,7 @@ describe("the fork's privacy guarantees", () => {
   it("names no outbound host the fork has not approved", () => {
     const approved = new Set([...APPROVED_HOSTS, ...personApproved]);
     const unapproved = [...scanHosts().entries()].filter(([host]) => !approved.has(host)).map(([host, file]) => `${host} (${file})`);
-    expect(unapproved, "Review each host. Approve it in Settings > Privacy and updates, or remove the code that calls it.").toEqual([]);
+    expect(unapproved, "Review each host. Approve it in Settings > Custom settings, or remove the code that calls it.").toEqual([]);
   });
 
   it("never approves a host on the block list", () => {
@@ -79,7 +79,15 @@ describe("the fork's privacy guarantees", () => {
     expect(read("server/index.ts")).toMatch(/installServerEgressGuard\(DATA_DIR\)/);
     expect(read("server/index.ts")).toMatch(/createForkRoutes\(\{ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: \(id\) => share\.host\.files\(id\) \}\)/);
     expect(read("vite.config.ts")).toMatch(/"posthog-js": .*no-analytics/);
-    expect(read("src/components/settings/pages/AppPages.tsx")).toMatch(/<ForkSettings \/>/);
+    expect(read("src/components/settings/pages/SettingsPageBody.tsx")).toMatch(/custom: CustomSettingsPage/);
+    expect(read("src/components/settings/settings-index.ts")).toMatch(/id: "custom", owner: "app"/);
+  });
+
+  it("names the packaged app OpenMausBot+", () => {
+    expect(read("electron-builder.yml")).toMatch(/^productName: OpenMausBot\+$/m);
+    expect(read("electron/fork-build.mjs")).toMatch(/APP_DISPLAY_NAME = "OpenMausBot\+"/);
+    expect(read("src/lib/brand.ts")).toMatch(/PRODUCT_NAME = import\.meta\.env\.PROD \? "OpenMausBot\+"/);
+    expect(read("server/brand.ts")).toMatch(/Contents\\\/Resources\\\/server.*\? "OpenMausBot\+"/);
   });
 
   it("keeps the token-saving held instructions in the Claude driver", () => {

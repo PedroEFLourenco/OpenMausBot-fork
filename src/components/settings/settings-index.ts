@@ -1,5 +1,5 @@
 import {
-  Archive, ArrowLeftRight, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, SlidersHorizontal, Sparkles, ToggleRight, Users,
+  Archive, ArrowLeftRight, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { LocaleKey } from "@/locales";
@@ -96,6 +96,9 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["this app", "updates", "update", "version", "help", "about", "servers", "your computers", "environments", "diagnostics", "logs", "tour"] },
   { id: "general", owner: "app", labelKey: "settings.section.general", icon: SlidersHorizontal, when: advancedOnly(() => true),
     synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "startup", "login", "talk"] },
+  { id: "custom", owner: "app", labelKey: "settings.page.custom", icon: ShieldCheck, when: (ctx) => ctx.desktop && !ctx.client,
+    synonyms: ["custom", "custom settings", "fork", "update", "updates", "upstream", "official", "rollback", "roll back", "previous version", "versions",
+      "privacy", "network guard", "guard", "hosts", "trackers", "block", "export", "import", "share bots", "export bots", "import bots", "nightly"] },
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
 ];

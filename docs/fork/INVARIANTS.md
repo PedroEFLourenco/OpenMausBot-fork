@@ -29,7 +29,9 @@ them.
 
 - `electron/updater.mjs` keeps `if (!app.isPackaged || FORK_BUILD)`, so the official binary updater never replaces
   this build.
-- `src/components/settings/pages/AppPages.tsx` keeps `<ForkSettings />` (Settings > General > Privacy and updates).
+- Settings keeps its **Custom settings** page: the `custom` page in `src/components/settings/settings-index.ts`,
+  `SettingsNav.tsx` and `pages/SettingsPageBody.tsx` (`CustomSettingsPage`), with its label in every catalog.
+- Each install keeps the builds it replaces in `~/.openmausbot/fork-update/versions` (the last 3) for a rollback.
 
 ## 4. Token use stays low
 

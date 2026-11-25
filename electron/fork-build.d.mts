@@ -24,9 +24,12 @@ export interface ForkPaths {
   work: string;
   ready: string;
   previous: string;
+  versions: string;
+  installed: string;
 }
 
 export const FORK_BUILD: boolean;
+export const APP_DISPLAY_NAME: string;
 export const UPSTREAM_URL: string;
 export const FORK_BRANCH: string;
 export const EGRESS_MODES: readonly EgressMode[];

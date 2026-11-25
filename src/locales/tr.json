@@ -5525,6 +5525,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Hesabınız",
   "settings.page.app": "Bu uygulama",
+  "settings.page.custom": "Özel ayarlar",
   "settings.page.bots": "Siz ve botlarınız",
   "settings.page.browser": "Bu tarayıcı",
   "settings.page.data": "Veriler",

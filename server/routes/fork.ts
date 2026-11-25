@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { EGRESS_MODES, FORK_BUILD, effectiveEgressMode, readForkSettings, updateForkSettings, type EgressMode } from "../../electron/fork-build.mjs";
 import { APPROVED_HOSTS, BLOCKED_HOSTS, isBlockedHost, normalizeHost, readEgressLog } from "../../electron/fork-egress-policy.mjs";
-import { readUpdateLog, readUpdateStatus, startUpdateAction, syncNightlyJob } from "../../electron/fork-update-control.mjs";
+import { listVersions, readInstalled, readUpdateLog, readUpdateStatus, startUpdateAction, syncNightlyJob, VERSION_ID } from "../../electron/fork-update-control.mjs";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -47,6 +47,8 @@ export function forkView(dataDir: string) {
     blocklist: BLOCKED_HOSTS,
     hosts: readEgressLog(dataDir).map((entry) => ({ ...entry, allowed: settings.egress.allowed.includes(entry.host) })),
     update: readUpdateStatus(dataDir),
+    installed: readInstalled(dataDir),
+    versions: listVersions(dataDir),
     log: readUpdateLog(dataDir, 8_000),
   };
 }
@@ -62,7 +64,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
       const parsed = settingsPatch.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Send egress.mode and/or updates.nightly / updates.fixConflicts." });
       updateForkSettings(parsed.data, deps.dataDir);
-      if (parsed.data.updates?.nightly !== undefined) syncNightlyJob(deps.dataDir);
+      if (parsed.data.updates?.nightly !== undefined) await syncNightlyJob(deps.dataDir);
       return json(res, 200, forkView(deps.dataDir));
     }
     if (path === "/api/fork/hosts" && method === "POST") {
@@ -91,7 +93,14 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
       const running = readUpdateStatus(deps.dataDir).state;
       if (running === "running" || running === "installing") return json(res, 409, { error: "An update is already running." });
       if (action === "install" && running !== "ready") return json(res, 409, { error: "No prepared update to install yet." });
-      const started = startUpdateAction(deps.dataDir, action);
+      let versionId: string | undefined;
+      if (action === "rollback") {
+        const body = await readBody(req) as { id?: unknown } | undefined;
+        versionId = typeof body?.id === "string" ? body.id : undefined;
+        if (versionId !== undefined && (!VERSION_ID.test(versionId) || !listVersions(deps.dataDir).some((each) => each.id === versionId))) return json(res, 404, { error: "That version is no longer kept." });
+        if (!listVersions(deps.dataDir).length) return json(res, 409, { error: "No earlier version is kept yet." });
+      }
+      const started = startUpdateAction(deps.dataDir, action, versionId);
       return started.started ? json(res, 202, { ok: true }) : json(res, 409, { error: started.error });
     }
     return json(res, 404, { error: "Unknown fork route." });

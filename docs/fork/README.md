@@ -42,8 +42,8 @@ Do these steps once, in this folder.
    ```
 
    This command builds `fork/main` in a separate folder (`~/.openmausbot/fork-update/work`), runs the checks, builds
-   `OpenMausBot.app`, signs it, quits the running app, moves the old app to
-   `~/.openmausbot/fork-update/previous`, installs the new one in `/Applications` and opens it. It also records this
+   `OpenMausBot+.app`, signs it, quits the running app, keeps the old app as an earlier version, installs the new one
+   in `/Applications` and opens it. It also records this
    folder as the fork's source and sets up the nightly job. The first build takes a long time (30–60 minutes):
    it downloads the browser engine, DuckDB and other native parts.
 
@@ -60,14 +60,15 @@ When Settings or `pnpm fork:update` has prepared a build, install it:
 node scripts/fork-update.mjs install
 ```
 
-The command quits the running app, keeps it in `~/.openmausbot/fork-update/previous`, installs the prepared build in
-`/Applications` and opens it.
+The command quits the running app, keeps it as an earlier version, installs the prepared build in `/Applications` and
+opens it.
 
 ## Update
 
-**From the app.** Open Settings > General > **Privacy and updates**.
+**From the app.** Open Settings > **Custom settings** > **Updates**. Custom settings sits under This app, beside
+Appearance; search Settings for "custom" to find it.
 
-- **Check and prepare** merges the newest official source into your fork, runs the checks and builds the app. It does
+- **Check for updates** merges the newest official source into your fork, runs the checks and builds the app. It does
   not install it.
 - **Install and restart** appears when a build is ready. The app quits, the new build replaces it, and it opens again.
 - **Prepare updates every night** runs the same preparation at 03:30. It never installs by itself.
@@ -85,16 +86,12 @@ node scripts/fork-update.mjs install
 ```
 
 When an update names a host that the fork has not reviewed, the update stops in the state *review*. The host shows in
-Settings. Approve it only if you trust it, then click **Check and prepare** again.
+Settings. Approve it only if you trust it, then click **Check for updates** again.
 
 ### If something goes wrong
 
 - Read the log in Settings (**Update log > Show**) or in `~/.openmausbot/fork-update/update.log`.
-- Put the previous build back:
-
-  ```bash
-  node scripts/fork-update.mjs rollback
-  ```
+- Roll back to an earlier version (see below).
 
 - See the state:
 
@@ -102,9 +99,29 @@ Settings. Approve it only if you trust it, then click **Check and prepare** agai
   pnpm fork:status
   ```
 
+### Roll back to an earlier version
+
+Each install keeps the builds it replaces: the last 3, in `~/.openmausbot/fork-update/versions`. The first one kept is
+the official app you had before the fork.
+
+- **In the app:** Settings > **Custom settings** > **Earlier versions**. Click **Roll back…** beside a version, then
+  **Quit and roll back**. The app quits, that version opens, and the build you left is kept, so you can come back.
+- **In Terminal:** list the versions, then roll back to one by its id. Without an id, the newest kept version comes
+  back.
+
+  ```bash
+  node scripts/fork-update.mjs versions
+  ```
+
+  ```bash
+  node scripts/fork-update.mjs rollback <id>
+  ```
+
+An older version may refuse data that a newer one has already changed. If it does, roll forward again.
+
 ## Export and import bots and departments
 
-Settings > General > **Export and import** saves one bot, or one department with all its bots, to a file
+Settings > **Custom settings** > **Export and import** saves one bot, or one department with all its bots, to a file
 (`<name>.ombot.json`). Give the file to someone; they import it in the same place. Nothing goes over the network.
 
 **What the file carries**
@@ -134,7 +151,7 @@ Settings > General > **Export and import** saves one bot, or one department with
 
 ## The network guard
 
-Settings > General > Privacy and updates > **Network guard** has four modes:
+Settings > **Custom settings** > **Network guard** has four modes:
 
 | Mode | What it does |
 |---|---|

@@ -6,6 +6,7 @@ import { DevicesPage } from "./DevicesPage";
 import { FeaturesPage } from "./FeaturesPage";
 import { AiPage, BotsPage, DesktopsPage, OverviewPage } from "./PlacePages";
 import { StoragePage } from "./StoragePage";
+import { CustomSettingsPage } from "@/fork/CustomSettingsPage";
 
 const PAGES: Record<SettingsPageId, () => React.ReactNode> = {
   overview: OverviewPage,
@@ -26,6 +27,7 @@ const PAGES: Record<SettingsPageId, () => React.ReactNode> = {
   general: GeneralPage,
   appearance: AppearancePage,
   features: FeaturesPage,
+  custom: CustomSettingsPage,
 };
 
 export function SettingsPageBody({ page }: { page: SettingsPageId }) {

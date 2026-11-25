@@ -7,6 +7,10 @@ import { dirname, join } from "node:path";
 /** This build comes from the fork: the official binary updater stays off, and the fork's guard and updater run. */
 export const FORK_BUILD = true;
 
+/** The name a person reads in the menu bar, the tray and window titles. app.name stays "openmausbot": the keychain
+ * entry that guards saved credentials ("openmausbot Safe Storage") and the user-data folder are named after it. */
+export const APP_DISPLAY_NAME = "OpenMausBot+";
+
 export const UPSTREAM_URL = "https://github.com/milind-soni/OpenMausBot.git";
 export const FORK_BRANCH = "fork/main";
 export const EGRESS_MODES = ["off", "log", "auto", "block"];
@@ -29,6 +33,8 @@ export function forkPaths(dataDir = defaultDataDir()) {
     work: join(updates, "work"),
     ready: join(updates, "ready"),
     previous: join(updates, "previous"),
+    versions: join(updates, "versions"),
+    installed: join(updates, "installed.json"),
   };
 }
 

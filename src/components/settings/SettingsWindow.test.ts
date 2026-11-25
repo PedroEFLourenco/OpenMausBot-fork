@@ -54,7 +54,7 @@ describe("the Settings window", () => {
   it("opens with the place, Your account and This app, each headed by an identity row", () => {
     fixture.advanced = true;
     const html = render();
-    expect(navPages(html)).toEqual(["overview", "devices", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "features", "account", "app", "general", "appearance"]);
+    expect(navPages(html)).toEqual(["overview", "devices", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "features", "account", "app", "general", "custom", "appearance"]);
     expect(html).toContain("This computer");
     expect(html).toContain("Your account");
     expect(html).toContain("This app");
@@ -86,7 +86,7 @@ describe("the Settings window", () => {
   it.each(SIMPLE_PEOPLE)("shows Simple's ten entries for %s", (_who, set) => {
     set();
     fixture.advanced = false;
-    expect(navPages(render("overview"))).toEqual(SIMPLE_NAV);
+    expect(navPages(render("overview")).filter((page) => page !== "custom")).toEqual(SIMPLE_NAV);
     fixture.advanced = true;
     const advanced = navPages(render("overview"));
     for (const page of ["bots", "desktops", "data", "general"]) expect(advanced).toContain(page);

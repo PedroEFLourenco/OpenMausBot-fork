@@ -9864,6 +9864,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "你的帳號",
   "settings.page.app": "這個應用程式",
+  "settings.page.custom": "自訂設定",
   "settings.page.bots": "你和你的機器人",
   "settings.page.browser": "這個瀏覽器",
   "settings.page.data": "資料",

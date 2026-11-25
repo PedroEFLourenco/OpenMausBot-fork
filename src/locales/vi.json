@@ -5525,6 +5525,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Tài khoản của bạn",
   "settings.page.app": "Ứng dụng này",
+  "settings.page.custom": "Cài đặt tùy chỉnh",
   "settings.page.bots": "Bạn và bot của bạn",
   "settings.page.browser": "Trình duyệt này",
   "settings.page.data": "Dữ liệu",

@@ -21,7 +21,31 @@ export const NIGHTLY_MINUTE: number;
 export function nightlyPlistPath(home?: string): string;
 export function updateCommand(repo: string, action: string, dataDir: string): string;
 export function nightlyPlist(repo: string, dataDir: string): string;
-export function syncNightlyJob(dataDir: string, options?: { home?: string; platform?: NodeJS.Platform; run?: (command: string, args: string[], options: object) => unknown }): "unsupported" | "off" | "removed" | "on" | "installed";
+export function syncNightlyJob(dataDir: string, options?: { home?: string; platform?: NodeJS.Platform; run?: (command: string, args: string[]) => unknown }): Promise<"unsupported" | "off" | "removed" | "on" | "installed">;
 export function readUpdateStatus(dataDir: string): ForkUpdateStatus;
 export function readUpdateLog(dataDir: string, maxBytes?: number): string;
-export function startUpdateAction(dataDir: string, action: "prepare" | "install" | "rollback"): { started: boolean; error?: string };
+/** An earlier build kept for a rollback. */
+export interface ForkVersion {
+  id: string;
+  version: string;
+  commit: string | null;
+  /** How the build came: "official" for the vendor's app, else null for a fork build. */
+  label: string | null;
+  appName: string | null;
+  savedAt: string | null;
+  installedAt: string | null;
+}
+
+export interface InstalledBuild {
+  version?: string;
+  commit?: string | null;
+  label?: string | null;
+  appName?: string;
+  installedAt?: string;
+}
+
+export const KEPT_VERSIONS: number;
+export const VERSION_ID: RegExp;
+export function listVersions(dataDir: string): ForkVersion[];
+export function readInstalled(dataDir: string): InstalledBuild | null;
+export function startUpdateAction(dataDir: string, action: "prepare" | "install" | "rollback", versionId?: string): { started: boolean; error?: string };

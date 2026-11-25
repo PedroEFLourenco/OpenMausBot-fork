@@ -120,8 +120,7 @@ Do not install the official download: it replaces these changes. Build the app f
    ```
 
    This command builds `fork/main` in `~/.openmausbot/fork-update/work` and runs the checks. Then it quits the
-   running app, keeps it in `~/.openmausbot/fork-update/previous`, installs the new app in `/Applications` and opens
-   it.
+   running app, keeps it as an earlier version, installs `OpenMausBot+.app` in `/Applications` and opens it.
 
 4. When macOS asks, allow Screen Recording, Accessibility and the microphone again.
 
@@ -135,7 +134,8 @@ node scripts/fork-update.mjs install
 
 ### Update
 
-- In the app: Settings > General > **Privacy and updates** > **Check and prepare**, then **Install and restart**.
+- In the app: Settings > **Custom settings** > **Updates** > **Check for updates**, then **Install and restart**.
+  Custom settings also holds the network guard, the earlier versions and export and import of bots.
 - In Terminal:
 
   ```bash
@@ -146,11 +146,20 @@ node scripts/fork-update.mjs install
   node scripts/fork-update.mjs install
   ```
 
-### Go back to the previous build
+### Roll back to an earlier version
 
-```bash
-node scripts/fork-update.mjs rollback
-```
+Each install keeps the last 3 builds it replaced, starting with the official app you had before.
+
+- In the app: Settings > **Custom settings** > **Earlier versions** > **Roll back…**.
+- In Terminal, list the versions, then roll back to one (without an id, the newest kept one comes back):
+
+  ```bash
+  node scripts/fork-update.mjs versions
+  ```
+
+  ```bash
+  node scripts/fork-update.mjs rollback <id>
+  ```
 
 ### See the state and the log
 

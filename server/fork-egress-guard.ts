@@ -10,7 +10,7 @@ export class EgressBlockedError extends Error {
   readonly code = "OMB_EGRESS_BLOCKED";
   readonly host: string;
   constructor(host: string) {
-    super(`${host} is blocked by the fork's network guard (Settings > Privacy and updates)`);
+    super(`${host} is blocked by the fork's network guard (Settings > Custom settings)`);
     this.host = host;
   }
 }

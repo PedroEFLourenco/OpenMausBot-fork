@@ -1,7 +1,8 @@
 // Starts and reads scripts/fork-update.mjs, and keeps its nightly launchd job in step with the fork's settings.
 // Used by server/routes/fork.ts and by the script itself.
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { forkPaths, readForkSettings } from "./fork-build.mjs";
@@ -47,7 +48,10 @@ export function nightlyPlist(repo, dataDir) {
 }
 
 /** Writes or removes the launchd job so it matches the settings. macOS only; returns what it did. */
-export function syncNightlyJob(dataDir, { home = homedir(), platform = process.platform, run = spawnSync } = {}) {
+const launchctl = promisify(execFile);
+const runQuietly = (command, args) => launchctl(command, args).catch(() => undefined);
+
+export async function syncNightlyJob(dataDir, { home = homedir(), platform = process.platform, run = runQuietly } = {}) {
   if (platform !== "darwin") return "unsupported";
   const settings = readForkSettings(dataDir);
   const plist = nightlyPlistPath(home);
@@ -55,7 +59,7 @@ export function syncNightlyJob(dataDir, { home = homedir(), platform = process.p
   const want = settings.updates.nightly && settings.updates.repo;
   if (!want) {
     if (!existsSync(plist)) return "off";
-    run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`], { stdio: "ignore" });
+    await run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`]);
     rmSync(plist, { force: true });
     return "removed";
   }
@@ -63,9 +67,9 @@ export function syncNightlyJob(dataDir, { home = homedir(), platform = process.p
   if (existsSync(plist) && readFileSync(plist, "utf8") === text) return "on";
   mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
   mkdirSync(forkPaths(dataDir).updates, { recursive: true });
-  run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`], { stdio: "ignore" });
+  await run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`]);
   writeFileSync(plist, text);
-  run("launchctl", ["bootstrap", domain, plist], { stdio: "ignore" });
+  await run("launchctl", ["bootstrap", domain, plist]);
   return "installed";
 }
 
@@ -102,8 +106,49 @@ export function readUpdateLog(dataDir, maxBytes = 20_000) {
   return text.length > maxBytes ? text.slice(-maxBytes) : text;
 }
 
+/** How many earlier builds stay on disk for a rollback. */
+export const KEPT_VERSIONS = 3;
+export const VERSION_ID = /^[A-Za-z0-9._-]{1,120}$/;
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The earlier builds a rollback can put back, newest first. */
+export function listVersions(dataDir) {
+  const root = forkPaths(dataDir).versions;
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter((id) => VERSION_ID.test(id))
+    .map((id) => {
+      const meta = readJson(join(root, id, "version.json")) ?? {};
+      return {
+        id,
+        version: typeof meta.version === "string" ? meta.version : "unknown",
+        commit: typeof meta.commit === "string" ? meta.commit : null,
+        label: typeof meta.label === "string" ? meta.label : null,
+        appName: typeof meta.appName === "string" ? meta.appName : null,
+        savedAt: typeof meta.savedAt === "string" ? meta.savedAt : null,
+        installedAt: typeof meta.installedAt === "string" ? meta.installedAt : null,
+      };
+    })
+    .filter((entry) => entry.appName && existsSync(join(root, entry.id, entry.appName)))
+    .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+}
+
+/** What is installed now, as the last install or rollback recorded it. */
+export function readInstalled(dataDir) {
+  return readJson(forkPaths(dataDir).installed);
+}
+
 /** Runs the script in the background, outside the app's process tree, so installing can quit the app it runs from. */
-export function startUpdateAction(dataDir, action) {
+export function startUpdateAction(dataDir, action, versionId) {
+  if (versionId !== undefined && !VERSION_ID.test(versionId)) return { started: false, error: "That version does not exist." };
+  if (versionId !== undefined) action = `${action} ${versionId}`;
   const settings = readForkSettings(dataDir);
   const repo = settings.updates.repo;
   if (!repo || !existsSync(join(repo, "scripts", "fork-update.mjs"))) return { started: false, error: "The fork's source folder is not set. Build and install the app once with `pnpm fork:install` from the source folder." };

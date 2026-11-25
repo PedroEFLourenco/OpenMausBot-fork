@@ -3230,6 +3230,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "आपका खाता",
   "settings.page.app": "यह ऐप",
+  "settings.page.custom": "कस्टम सेटिंग्स",
   "settings.page.bots": "आप और आपके बॉट",
   "settings.page.browser": "यह ब्राउज़र",
   "settings.page.data": "डेटा",

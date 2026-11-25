@@ -5,24 +5,28 @@
 //   node scripts/fork-update.mjs prepare [--nightly]   merge upstream, check, build, stage (no install)
 //   node scripts/fork-update.mjs build                 check and build fork/main as it is, stage it
 //   node scripts/fork-update.mjs install               install the staged build in /Applications and restart it
-//   node scripts/fork-update.mjs rollback              put the previous build back
+//   node scripts/fork-update.mjs rollback [id]         put an earlier build back (the newest saved one by default)
+//   node scripts/fork-update.mjs versions              list the earlier builds kept for a rollback
 //   node scripts/fork-update.mjs setup                 record this checkout as the fork's source; sync the nightly job
 //   node scripts/fork-update.mjs status                print the last status
 //
 // Progress goes to ~/.openmausbot/fork-update/update.log; the state to status.json beside it.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
-import { readUpdateStatus, syncNightlyJob } from "../electron/fork-update-control.mjs";
+import { KEPT_VERSIONS, listVersions, readInstalled, readUpdateStatus, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const APP_NAME = "OpenMausBot.app";
+const APP_NAME = "OpenMausBot+.app";
+/** Names this app had in /Applications before: the official app, and fork builds before the rename. */
+const APP_NAMES = [APP_NAME, "OpenMausBot.app"];
+const APP_FILE = /^OpenMausBot\+?\.app$/;
 const BUNDLE_ID = "com.openmausbot.app";
-const INSTALLED_APP = join("/Applications", APP_NAME);
+const RUNNING_APP = "/Applications/OpenMausBot\\+?\\.app/Contents/MacOS/";
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
 const CLAUDE_TIMEOUT_MS = 60 * 60 * 1000;
@@ -247,7 +251,13 @@ function packageMacCommand(cwd) {
 function findBuiltApp(cwd) {
   const release = join(cwd, "release");
   if (!existsSync(release)) return null;
-  const found = readdirSync(release).map((dir) => join(release, dir, APP_NAME)).filter((app) => existsSync(app));
+  const found = readdirSync(release).flatMap((dir) => {
+    try {
+      return readdirSync(join(release, dir)).filter((name) => APP_FILE.test(name)).map((name) => join(release, dir, name));
+    } catch {
+      return [];
+    }
+  });
   return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
 }
 
@@ -274,8 +284,9 @@ function buildApp(cwd) {
   sign(app);
   rmSync(paths.ready, { recursive: true, force: true });
   mkdirSync(paths.ready, { recursive: true });
-  run("ditto", [app, join(paths.ready, APP_NAME)], { step: "stage" });
-  return join(paths.ready, APP_NAME);
+  const staged = join(paths.ready, basename(app));
+  run("ditto", [app, staged], { step: "stage" });
+  return staged;
 }
 
 async function prepare({ nightly }) {
@@ -296,7 +307,7 @@ async function prepare({ nightly }) {
   const hosts = await newHosts(paths.work);
   if (hosts.length) {
     log(`new outbound hosts need approval: ${hosts.join(", ")}`);
-    throw new StepFailed("new hosts", "The update names hosts the fork has not approved. Review them in Settings > Privacy and updates.", { state: "review", newHosts: hosts });
+    throw new StepFailed("new hosts", "The update names hosts the fork has not approved. Review them in Settings > Custom settings.", { state: "review", newHosts: hosts });
   }
   const repaired = checkOrRepair(paths.work, settings.updates.fixConflicts);
   const appPath = buildApp(paths.work);
@@ -321,7 +332,62 @@ function buildCurrent() {
 }
 
 function appRunning() {
-  return run("pgrep", ["-f", `${INSTALLED_APP}/Contents/MacOS/`], { capture: true, allowFail: true }).code === 0;
+  return run("pgrep", ["-f", RUNNING_APP], { capture: true, allowFail: true }).code === 0;
+}
+
+function quitApp() {
+  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
+  if (!waitUntil(() => !appRunning(), 90_000)) {
+    run("pkill", ["-TERM", "-f", RUNNING_APP], { allowFail: true, capture: true });
+    waitUntil(() => !appRunning(), 20_000);
+  }
+}
+
+function plistVersion(app) {
+  return run("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(app, "Contents", "Info.plist")], { capture: true, allowFail: true }).stdout.trim() || "unknown";
+}
+
+function isForkBuild(app) {
+  return run("/bin/zsh", ["-c", `codesign -dvv ${JSON.stringify(app)} 2>&1 | grep -q "Authority=${SIGNING_IDENTITY}"`], { capture: true, allowFail: true }).code === 0;
+}
+
+/** Keeps `app` among the saved versions, with what is known of it, then drops the oldest past KEPT_VERSIONS. */
+function saveVersion(app, known = {}) {
+  const name = basename(app);
+  const version = known.version ?? plistVersion(app);
+  const savedAt = new Date().toISOString();
+  const id = `${savedAt.replace(/[:.]/g, "-")}_${version}`.replace(/[^A-Za-z0-9._-]/g, "-");
+  const target = join(paths.versions, id);
+  moveApp(app, join(target, name));
+  writeFileSync(join(target, "version.json"), `${JSON.stringify({ id, version, commit: known.commit ?? null, label: known.label ?? (isForkBuild(join(target, name)) ? null : "official"), appName: name, savedAt, installedAt: known.installedAt ?? null }, null, 2)}\n`);
+  for (const old of listVersions(dataDir).slice(KEPT_VERSIONS)) {
+    rmSync(join(paths.versions, old.id), { recursive: true, force: true });
+    log(`dropped the saved version ${old.version} (${old.id})`);
+  }
+  return id;
+}
+
+/** Every copy of the app in /Applications goes to the saved versions; the one the last install recorded keeps its commit. */
+function saveInstalled() {
+  const installed = readInstalled(dataDir);
+  for (const name of APP_NAMES) {
+    const app = join("/Applications", name);
+    if (!existsSync(app)) continue;
+    const known = installed?.appName === name ? installed : {};
+    log(`keeping ${app} as a saved version`);
+    saveVersion(app, known);
+  }
+}
+
+/** A build kept by an earlier updater in fork-update/previous joins the saved versions. */
+function adoptPrevious() {
+  if (!existsSync(paths.previous)) return;
+  for (const name of readdirSync(paths.previous).filter((each) => APP_FILE.test(each))) saveVersion(join(paths.previous, name));
+  rmSync(paths.previous, { recursive: true, force: true });
+}
+
+function recordInstalled(entry) {
+  writeFileSync(paths.installed, `${JSON.stringify({ ...entry, installedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
 function waitUntil(test, ms) {
@@ -359,42 +425,51 @@ function advanceForkBranch(merged) {
   return git(repo, ["merge", "--ff-only", "--quiet", merged], { allowFail: true }).code === 0 ? "moved" : "pending";
 }
 
-function install() {
+async function install() {
   const status = readUpdateStatus(dataDir);
-  const staged = join(paths.ready, APP_NAME);
-  if (status.state !== "ready" || !existsSync(staged)) throw new StepFailed("install", "There is no prepared build to install.");
+  const name = existsSync(paths.ready) ? readdirSync(paths.ready).find((each) => APP_FILE.test(each)) : undefined;
+  if (status.state !== "ready" || !name) throw new StepFailed("install", "There is no prepared build to install.");
   setStatus({ state: "installing", step: "quit app" });
-  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
-  if (!waitUntil(() => !appRunning(), 90_000)) {
-    run("pkill", ["-TERM", "-f", `${INSTALLED_APP}/Contents/MacOS/`], { allowFail: true, capture: true });
-    waitUntil(() => !appRunning(), 20_000);
-  }
+  quitApp();
   setStatus({ step: "swap" });
-  if (existsSync(INSTALLED_APP)) moveApp(INSTALLED_APP, join(paths.previous, APP_NAME));
-  moveApp(staged, INSTALLED_APP);
+  adoptPrevious();
+  saveInstalled();
+  const target = join("/Applications", name);
+  moveApp(join(paths.ready, name), target);
+  recordInstalled({ version: status.version ?? plistVersion(target), commit: status.merged ?? null, label: null, appName: name });
   const branch = status.merged ? advanceForkBranch(status.merged) : "unchanged";
-  setup();
+  await setup();
   setStatus({ state: "installed", step: undefined, branch, installedAt: new Date().toISOString() });
-  log(`installed ${status.version ?? ""} in ${INSTALLED_APP}`);
-  run("open", [INSTALLED_APP], { allowFail: true });
+  log(`installed ${status.version ?? ""} in ${target}`);
+  run("open", [target], { allowFail: true });
 }
 
+/** Puts a saved version back in /Applications. The build it replaces is saved too, so the rollback can be undone. */
 function rollback() {
-  const previous = join(paths.previous, APP_NAME);
-  if (!existsSync(previous)) throw new StepFailed("rollback", "There is no previous build to put back.");
-  setStatus({ state: "installing", step: "rollback" }, true);
-  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
-  waitUntil(() => !appRunning(), 90_000);
-  const failed = join(paths.updates, "rolled-back", APP_NAME);
-  if (existsSync(INSTALLED_APP)) moveApp(INSTALLED_APP, failed);
-  moveApp(previous, INSTALLED_APP);
-  setStatus({ state: "installed", step: undefined, message: "The previous build is back.", installedAt: new Date().toISOString() });
-  run("open", [INSTALLED_APP], { allowFail: true });
+  adoptPrevious();
+  const wanted = flags[0];
+  if (wanted !== undefined && !VERSION_ID.test(wanted)) throw new StepFailed("rollback", "That version does not exist.");
+  const chosen = wanted ? listVersions(dataDir).find((each) => each.id === wanted) : listVersions(dataDir)[0];
+  if (!chosen) throw new StepFailed("rollback", "There is no saved version to put back.");
+  setStatus({ state: "installing", step: "rollback", startedAt: new Date().toISOString() }, true);
+  quitApp();
+  const source = join(paths.versions, chosen.id);
+  const holding = join(paths.updates, `rollback-${process.pid}`);
+  moveApp(source, holding);
+  saveInstalled();
+  const target = join("/Applications", chosen.appName);
+  moveApp(join(holding, chosen.appName), target);
+  rmSync(holding, { recursive: true, force: true });
+  recordInstalled({ version: chosen.version, commit: chosen.commit, label: chosen.label, appName: chosen.appName });
+  setStatus({ state: "installed", step: undefined, message: `Version ${chosen.version} is back.`, version: chosen.version, installedAt: new Date().toISOString() });
+  log(`rolled back to ${chosen.version} (${chosen.id})`);
+  run("open", [target], { allowFail: true });
 }
 
-function setup() {
+async function setup() {
+  adoptPrevious();
   updateForkSettings({ updates: { repo: SCRIPT_ROOT } }, dataDir);
-  const nightly = syncNightlyJob(dataDir);
+  const nightly = await syncNightlyJob(dataDir);
   log(`fork source: ${SCRIPT_ROOT}; nightly job: ${nightly}`);
 }
 
@@ -406,14 +481,16 @@ const actions = {
   rollback,
   setup,
   status: () => console.log(JSON.stringify(readUpdateStatus(dataDir), null, 2)),
+  versions: () => console.log(JSON.stringify({ installed: readInstalled(dataDir), versions: listVersions(dataDir) }, null, 2)),
 };
 if (!actions[action]) {
   console.error(`Unknown action "${action}". Use one of: ${Object.keys(actions).join(", ")}.`);
   process.exit(2);
 }
-if (action !== "status" && action !== "setup") acquireLock();
-if (!process.stdout.isTTY && action !== "status") log(`fork-update ${action} ${flags.join(" ")}`.trim());
-else if (action !== "status") console.log(`Progress: ${paths.log}`);
+const quiet = action === "status" || action === "versions";
+if (!quiet && action !== "setup") acquireLock();
+if (!process.stdout.isTTY && !quiet) log(`fork-update ${action} ${flags.join(" ")}`.trim());
+else if (!quiet) console.log(`Progress: ${paths.log}`);
 try {
   await actions[action]();
 } catch (error) {

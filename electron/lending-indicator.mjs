@@ -1,4 +1,4 @@
-import nativeText from "./native-text.cjs";
+import nativeText from "./native-text.cjs"; import { APP_DISPLAY_NAME } from "./fork-build.mjs";
 import { namedDevice, screenFixLabel, screenLine } from "./screen-words.mjs";
 import { dotIcons } from "./color-dot.mjs";
 
@@ -86,7 +86,7 @@ export function createLendingIndicator({ Tray, Menu, nativeImage, iconPath, onPa
     const fix = screen ? screenFixLabel(view.screen, t) : null;
     const said = [...acting.map(bot => bot.label), ...line ? [line] : []].join(". ");
     const typing = view.typing && !view.pauseError ? t("native.lendTray.typing", { device: namedDevice(device, t) }) : null;
-    tray.setToolTip(`OpenMausBot: ${said}${pending ? `. ${pending}` : ""}${screen ? `. ${screen}` : ""}${problems.length ? `. ${problems.join(". ")}` : ""}`);
+    tray.setToolTip(`${APP_DISPLAY_NAME}: ${said}${pending ? `. ${pending}` : ""}${screen ? `. ${screen}` : ""}${problems.length ? `. ${problems.join(". ")}` : ""}`);
     // Electron shows a tray title beside the icon on macOS only.
     tray.setTitle?.(title);
     tray.setContextMenu(Menu.buildFromTemplate([

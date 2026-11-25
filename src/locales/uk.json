@@ -3665,6 +3665,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Ваш обліковий запис",
   "settings.page.app": "Цей застосунок",
+  "settings.page.custom": "Власні налаштування",
   "settings.page.bots": "Ви та ваші боти",
   "settings.page.browser": "Цей браузер",
   "settings.page.data": "Дані",

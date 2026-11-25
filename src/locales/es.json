@@ -6031,6 +6031,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "Tu cuenta",
   "settings.page.app": "Esta app",
+  "settings.page.custom": "Ajustes personalizados",
   "settings.page.bots": "Tú y tus bots",
   "settings.page.browser": "Este navegador",
   "settings.page.data": "Datos",

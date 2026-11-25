@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import fs from 'node:fs'; import { APP_DISPLAY_NAME } from "./fork-build.mjs";
 import { fileURLToPath } from 'node:url';
 import nativeText from "./native-text.cjs";
 
@@ -29,7 +29,7 @@ export function createStartupScreen({
     width: 440, height: 300, resizable: false, maximizable: false,
     fullscreenable: false, frame: false, transparent: true,
     backgroundColor: "#00000000", show: false, icon: iconPath,
-    title: "OpenMausBot", autoHideMenuBar: true,
+    title: APP_DISPLAY_NAME, autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false,
       preload: fileURLToPath(new URL("./startup-screen-preload.cjs", import.meta.url)),

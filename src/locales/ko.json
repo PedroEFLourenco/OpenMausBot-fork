@@ -7301,6 +7301,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "내 계정",
   "settings.page.app": "이 앱",
+  "settings.page.custom": "사용자 지정 설정",
   "settings.page.bots": "나와 내 봇",
   "settings.page.browser": "이 브라우저",
   "settings.page.data": "데이터",

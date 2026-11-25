@@ -8167,6 +8167,7 @@
   "settings.overview.version": "{app} {version}",
   "settings.page.account": "你的账号",
   "settings.page.app": "这个应用",
+  "settings.page.custom": "自定义设置",
   "settings.page.bots": "你和你的机器人",
   "settings.page.browser": "这个浏览器",
   "settings.page.data": "数据",

@@ -1,9 +1,10 @@
-// Settings > Privacy and updates: the fork's network guard and its updater (server/routes/fork.ts). The fork's words
-// are English only and live here, outside the translated catalogs, so an upstream update never conflicts with them.
+// Settings > Custom settings: the fork's updater, its earlier versions, its network guard (server/routes/fork.ts) and
+// export and import (TransferSettings). The fork's words are English only and live here, outside the translated
+// catalogs, so an upstream update never conflicts with them.
 import { useCallback, useEffect, useState } from "react";
 import type { EgressMode, ForkSettings as Settings } from "../../electron/fork-build.mjs";
 import type { EgressLogEntry } from "../../electron/fork-egress-policy.mjs";
-import type { ForkUpdateStatus } from "../../electron/fork-update-control.mjs";
+import type { ForkUpdateStatus, ForkVersion, InstalledBuild } from "../../electron/fork-update-control.mjs";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/SettingsPrimitives";
 import { Select } from "@/components/Select";
 import { api } from "@/state/api";
@@ -16,6 +17,8 @@ interface ForkView {
   approvedCount: number;
   hosts: Array<EgressLogEntry & { allowed: boolean }>;
   update: ForkUpdateStatus;
+  installed: InstalledBuild | null;
+  versions: ForkVersion[];
   log: string;
 }
 
@@ -31,20 +34,26 @@ const STATE_LABEL: Record<ForkUpdateStatus["state"], string> = {
   running: "Preparing an update…",
   current: "Up to date with the official source.",
   ready: "An update is built and ready to install.",
-  review: "The update calls new hosts. Approve them or skip this update.",
+  review: "The update calls new hosts. Approve them below, or skip this update.",
   conflict: "The update has conflicts that were not fixed.",
-  failed: "The last update attempt failed.",
+  failed: "The last update attempt failed. See the log.",
   installing: "Installing…",
   installed: "The update is installed.",
 };
 
-const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const short = (commit: string | null | undefined) => (commit ? commit.slice(0, 9) : "");
+
+function versionLine(entry: { version?: string; commit?: string | null; label?: string | null }): string {
+  const kind = entry.label === "official" ? "Official app" : "Fork build";
+  return `${kind} ${entry.version ?? ""}${entry.commit ? ` · ${short(entry.commit)}` : ""}`.trim();
+}
 
 function modeLine(view: ForkView): string {
   const { mode, blockFrom } = view.settings.egress;
   const always = "Trackers and the vendor's Cloud stay blocked unless the guard is off.";
   if (mode === "off") return "The guard is off: the app may reach any host.";
-  if (mode === "auto" && view.effectiveMode === "log") return `Unknown hosts are logged${blockFrom ? ` until ${day(blockFrom)}` : ""}, then blocked. ${always}`;
+  if (mode === "auto" && view.effectiveMode === "log") return `Unknown hosts are logged${blockFrom ? ` until ${when(blockFrom)}` : ""}, then blocked. ${always}`;
   if (view.effectiveMode === "block") return `Hosts outside the ${view.approvedCount} reviewed ones and your own are blocked. ${always}`;
   return `Unknown hosts are logged, never blocked. ${always}`;
 }
@@ -53,6 +62,7 @@ export function ForkSettings() {
   const [view, setView] = useState<ForkView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -73,7 +83,7 @@ export function ForkSettings() {
 
   const send = async (path: string, method: "PUT" | "POST", body?: unknown) => {
     try {
-      const next = await api<ForkView | { ok: true }>(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "content-type": "application/json" } });
+      const next = await api<ForkView | { ok: true }>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
       if ("settings" in next) setView(next);
       else await load();
       setError(null);
@@ -82,38 +92,30 @@ export function ForkSettings() {
     }
   };
 
-  if (!view) return error ? <SettingsGroup label="Privacy and updates" block="fork"><p className="px-4 text-[13px] text-ink-secondary">{error}</p></SettingsGroup> : null;
+  if (!view) return error ? <SettingsGroup label="Updates" block="fork-updates"><p className="px-4 text-[13px] text-ink-secondary">{error}</p></SettingsGroup> : null;
   const { settings, update } = view;
   const seen = view.hosts.filter((entry) => !entry.allowed || entry.blocked).slice(0, 30);
   const approve = (host: string, allow: boolean) => void send("/api/fork/hosts", "POST", { host, allow });
+  const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
+    update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
+    update.finishedAt && `Finished ${when(update.finishedAt)}.`].filter(Boolean).join(" ");
 
   return <>
-    <SettingsGroup label="Privacy and updates" block="fork"
-      description="This build comes from your fork. It takes the official source, keeps your privacy and token changes, and checks them before it installs."
-      footnote={error ?? undefined}>
-      <SettingsRows selectWidth={240}>
-        <SettingRow title="Network guard" subtitle={modeLine(view)}>
-          <Select size="sm" className="w-full max-w-[240px]" aria-label="Network guard" value={settings.egress.mode}
-            onChange={(event) => void send("/api/fork/settings", "PUT", { egress: { mode: event.target.value as EgressMode } })}>
-            {(["auto", "log", "block", "off"] as const).map((mode) => <option key={mode} value={mode}>{MODE_LABEL[mode]}</option>)}
-          </Select>
-        </SettingRow>
-        <SettingRow title="Official updates" subtitle={[STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
-          update.upstreamSubject && `Latest official change: ${update.upstreamSubject}`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
-          update.finishedAt && `Finished ${day(update.finishedAt)}.`].filter(Boolean).join(" ")}>
+    <SettingsGroup label="Updates" block="fork-updates" footnote={error ?? undefined}
+      description="This build comes from your fork. Updating merges the official source into it, keeps your privacy and token changes, checks them, and builds the app. Nothing installs until you click Install.">
+      <SettingsRows>
+        <SettingRow title="Official updates" subtitle={updateLine}>
           {update.state === "ready"
             ? <button type="button" className="ui-button" onClick={() => void send("/api/fork/update/install", "POST")}>Install and restart</button>
-            : <button type="button" className="ui-button" disabled={busy} onClick={() => void send("/api/fork/update/prepare", "POST")}>{busy ? "Working…" : "Check and prepare"}</button>}
+            : <button type="button" className="ui-button" disabled={busy} onClick={() => void send("/api/fork/update/prepare", "POST")}>{busy ? "Working…" : "Check for updates"}</button>}
         </SettingRow>
-        {(update.conflicts?.length ?? 0) > 0 && (
-          <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>
-        )}
+        {(update.conflicts?.length ?? 0) > 0 && <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>}
         {(update.newHosts ?? []).map((host) => (
           <SettingRow key={host} title={host} subtitle="New host in this update">
             <button type="button" className="ui-button" onClick={() => approve(host, true)}>Approve</button>
           </SettingRow>
         ))}
-        <SettingRow title="Prepare updates every night" subtitle="At 03:30 the updater merges the official source, checks it and builds it. It installs only when you click Install.">
+        <SettingRow title="Prepare updates every night" subtitle="At 03:30 the updater checks the official source and builds an update. It installs only when you click Install.">
           <Switch checked={settings.updates.nightly} aria-label="Prepare updates every night"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightly: !settings.updates.nightly } })} />
         </SettingRow>
@@ -121,24 +123,50 @@ export function ForkSettings() {
           <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with Claude Code"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { fixConflicts: !settings.updates.fixConflicts } })} />
         </SettingRow>
-        <SettingRow title="Update log" subtitle={settings.updates.repo ? `Source: ${settings.updates.repo}` : "Install once with pnpm fork:install to link the source folder."}>
+        <SettingRow title="Update log" subtitle={settings.updates.repo ? `Source folder: ${settings.updates.repo}` : "Install once with pnpm fork:install to link the source folder."}>
           <button type="button" className="ui-button" onClick={() => setShowLog((open) => !open)}>{showLog ? "Hide" : "Show"}</button>
         </SettingRow>
         {showLog && <pre className="max-h-64 overflow-auto whitespace-pre-wrap px-4 pb-3 text-[11px] leading-4 text-ink-secondary">{view.log || "Nothing logged yet."}</pre>}
       </SettingsRows>
     </SettingsGroup>
+
+    <SettingsGroup label="Earlier versions" block="fork-versions"
+      description="Each install keeps the builds it replaces (the last 3). Roll back when something goes wrong; the build you leave is kept too, so you can come back. An older version may refuse data that a newer one has already changed.">
+      <SettingsRows>
+        <SettingRow title="Installed now" subtitle={view.installed ? `${versionLine(view.installed)}${view.installed.installedAt ? ` · since ${when(view.installed.installedAt)}` : ""}` : "Not recorded yet."}>{null}</SettingRow>
+        {view.versions.length === 0 && <SettingRow title="No earlier version yet" subtitle="The next install keeps the build it replaces here.">{null}</SettingRow>}
+        {view.versions.map((entry) => (
+          <SettingRow key={entry.id} title={versionLine(entry)} subtitle={`Kept ${when(entry.savedAt)}${entry.appName ? ` · ${entry.appName}` : ""}`}>
+            {confirming === entry.id
+              ? <>
+                <button type="button" className="ui-button" onClick={() => setConfirming(null)}>Cancel</button>
+                <button type="button" className="ui-button" disabled={busy} onClick={() => { setConfirming(null); void send("/api/fork/update/rollback", "POST", { id: entry.id }); }}>Quit and roll back</button>
+              </>
+              : <button type="button" className="ui-button" disabled={busy} onClick={() => setConfirming(entry.id)}>Roll back…</button>}
+          </SettingRow>
+        ))}
+      </SettingsRows>
+    </SettingsGroup>
+
+    <SettingsGroup label="Network guard" block="fork-guard"
+      description="The guard covers the app's server and its own windows. Engines such as Claude Code, and the bots' browser windows, keep their own network.">
+      <SettingsRows selectWidth={240}>
+        <SettingRow title="Network guard" subtitle={modeLine(view)}>
+          <Select size="sm" className="w-full max-w-[240px]" aria-label="Network guard" value={settings.egress.mode}
+            onChange={(event) => void send("/api/fork/settings", "PUT", { egress: { mode: event.target.value as EgressMode } })}>
+            {(["auto", "log", "block", "off"] as const).map((mode) => <option key={mode} value={mode}>{MODE_LABEL[mode]}</option>)}
+          </Select>
+        </SettingRow>
+        {seen.length === 0 && <SettingRow title="Hosts the guard saw" subtitle="None yet: every connection went to a reviewed host or one you set up.">{null}</SettingRow>}
+        {seen.map((entry) => (
+          <SettingRow key={entry.host} title={entry.host}
+            subtitle={`${entry.blocklisted ? "On the block list" : entry.blocked ? "Blocked" : "Logged"} · ${entry.count}× · last ${when(entry.lastSeen)} · from ${entry.sources.join(", ")}`}>
+            {!entry.blocklisted && <button type="button" className="ui-button" onClick={() => approve(entry.host, !entry.allowed)}>{entry.allowed ? "Remove" : "Approve"}</button>}
+          </SettingRow>
+        ))}
+      </SettingsRows>
+    </SettingsGroup>
+
     <TransferSettings />
-    {seen.length > 0 && (
-      <SettingsGroup label="Hosts the guard saw" block="fork-hosts" description="Hosts outside the reviewed list. Approve a host you trust; trackers and the vendor's Cloud cannot be approved.">
-        <SettingsRows>
-          {seen.map((entry) => (
-            <SettingRow key={entry.host} title={entry.host}
-              subtitle={`${entry.blocklisted ? "On the block list" : entry.blocked ? "Blocked" : "Logged"} · ${entry.count}× · last ${day(entry.lastSeen)} · from ${entry.sources.join(", ")}`}>
-              {!entry.blocklisted && <button type="button" className="ui-button" onClick={() => approve(entry.host, !entry.allowed)}>{entry.allowed ? "Remove" : "Approve"}</button>}
-            </SettingRow>
-          ))}
-        </SettingsRows>
-      </SettingsGroup>
-    )}
   </>;
 }
