@@ -22,6 +22,19 @@ export interface ForkRouteDeps {
   /** Only the desktop app on this computer runs the updater; a server or a Cloud never does. */
   desktop: boolean;
   owner?(auth: RequestAuth): boolean;
+  /** A template's folder as the share host built it (server/share.ts files). */
+  shareFiles?(id: string): { slug: string; files: Record<string, string | Uint8Array> };
+}
+
+const PICTURE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+/** Every file as text: pictures as data: URLs, the form a folder import reads them in (shared/share-folder.ts). */
+export function textFiles(files: Record<string, string | Uint8Array>): Record<string, string> {
+  return Object.fromEntries(Object.entries(files).map(([path, value]) => {
+    if (typeof value === "string") return [path, value];
+    const mime = PICTURE_MIME[path.split(".").pop()?.toLowerCase() ?? ""];
+    return [path, mime ? `data:${mime};base64,${Buffer.from(value).toString("base64")}` : Buffer.from(value).toString("utf8")];
+  }));
 }
 
 export function forkView(dataDir: string) {
@@ -62,6 +75,16 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
       else allowed.delete(host);
       updateForkSettings({ egress: { allowed: [...allowed] } }, deps.dataDir);
       return json(res, 200, forkView(deps.dataDir));
+    }
+    const shared = /^\/api\/fork\/share\/([a-f0-9]{16})\/files$/.exec(path)?.[1];
+    if (shared && method === "GET") {
+      if (!deps.shareFiles) return json(res, 404, { error: "Templates are not available here." });
+      try {
+        const { slug, files } = deps.shareFiles(shared);
+        return json(res, 200, { slug, files: textFiles(files) });
+      } catch {
+        return json(res, 404, { error: "This template was deleted." });
+      }
     }
     const action = /^\/api\/fork\/update\/(prepare|install|rollback)$/.exec(path)?.[1] as "prepare" | "install" | "rollback" | undefined;
     if (action && method === "POST") {

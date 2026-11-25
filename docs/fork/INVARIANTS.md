@@ -41,7 +41,14 @@ them.
 - The warm summary books its cost from the fork's own base (`claude-cost-history.ts`, `forkCostBase`).
 - Checkpoints skip a folder that holds several repositories (`folderRefusal` in `server/checkpoints.ts`).
 
-## 5. Everything else follows upstream
+## 5. Export and import stay local
+
+- `src/fork/transfer.ts` and `src/fork/TransferSettings.tsx` export a bot or a department to one file and import it
+  back, with no network. They build on `/api/share/export`, `/api/share/import` and `GET /api/fork/share/<id>/files`.
+- An export never carries keys, tokens, passwords or paths on this computer. An import applies permissions and turns
+  on routines only when the person ticks those boxes.
+
+## 6. Everything else follows upstream
 
 Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
 make an update pass.

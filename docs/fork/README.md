@@ -91,6 +91,36 @@ Settings. Approve it only if you trust it, then click **Check and prepare** agai
   pnpm fork:status
   ```
 
+## Export and import bots and departments
+
+Settings > General > **Export and import** saves one bot, or one department with all its bots, to a file
+(`<name>.ombot.json`). Give the file to someone; they import it in the same place. Nothing goes over the network.
+
+**What the file carries**
+
+- Each bot's name, title, description and instructions (soul), its look and its picture.
+- Its skills (with their files) and which skills were on.
+- Its model (matched to an engine of the same kind on the other computer), voice, reply style, notifications, memory
+  switches and habits (voice notes, parked messages, browser steps, checks).
+- Its permissions: approval mode, always-allowed actions, tool scope, browser, outbound messages, connected-app tools
+  and MCP servers.
+- For a department: its brief, its Chief of Staff, its rooms, its routines and which routines were on.
+
+**What the file never carries**
+
+- API keys, tokens, passwords, connected-app credentials and MCP server secrets. Connected apps arrive as slots to
+  connect again.
+- Chats, memory notes, folders and paths on your computer, email addresses and access lists.
+
+**When you import**
+
+- The bots arrive beside yours, in a new department. Nothing of yours is replaced.
+- The preview lists every bot, its model, its settings and its permissions.
+- **Apply the file's permissions** is off by default. Tick it only for a file you trust: permissions decide what the
+  bots may do without asking you.
+- **Turn on the routines that were on** is off by default. Otherwise routines arrive paused.
+- The result lists every setting that was applied and every one that was not, with the reason.
+
 ## The network guard
 
 Settings > General > Privacy and updates > **Network guard** has four modes:

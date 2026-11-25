@@ -77,7 +77,7 @@ describe("the fork's privacy guarantees", () => {
     expect(read("electron/updater.mjs")).toMatch(/!app\.isPackaged \|\| FORK_BUILD/);
     expect(read("electron/main.mjs")).toMatch(/installDesktopEgressGuard\(session\.defaultSession/);
     expect(read("server/index.ts")).toMatch(/installServerEgressGuard\(DATA_DIR\)/);
-    expect(read("server/index.ts")).toMatch(/createForkRoutes\(\{ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED \}\)/);
+    expect(read("server/index.ts")).toMatch(/createForkRoutes\(\{ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: \(id\) => share\.host\.files\(id\) \}\)/);
     expect(read("vite.config.ts")).toMatch(/"posthog-js": .*no-analytics/);
     expect(read("src/components/settings/pages/AppPages.tsx")).toMatch(/<ForkSettings \/>/);
   });

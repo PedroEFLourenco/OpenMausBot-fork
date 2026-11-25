@@ -35,6 +35,8 @@ const KEY_TESTS = [
   "server/checkpoints.test.ts",
   "server/fork-egress-guard.test.ts",
   "server/routes/fork.test.ts",
+  "server/fork-routes.e2e.test.ts",
+  "server/fork-transfer.e2e.test.ts",
 ];
 
 const dataDir = defaultDataDir();

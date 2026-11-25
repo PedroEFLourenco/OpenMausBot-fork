@@ -7,6 +7,7 @@ import type { ForkUpdateStatus } from "../../electron/fork-update-control.mjs";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/SettingsPrimitives";
 import { Select } from "@/components/Select";
 import { api } from "@/state/api";
+import { TransferSettings } from "./TransferSettings";
 
 interface ForkView {
   build: boolean;
@@ -126,6 +127,7 @@ export function ForkSettings() {
         {showLog && <pre className="max-h-64 overflow-auto whitespace-pre-wrap px-4 pb-3 text-[11px] leading-4 text-ink-secondary">{view.log || "Nothing logged yet."}</pre>}
       </SettingsRows>
     </SettingsGroup>
+    <TransferSettings />
     {seen.length > 0 && (
       <SettingsGroup label="Hosts the guard saw" block="fork-hosts" description="Hosts outside the reviewed list. Approve a host you trust; trackers and the vendor's Cloud cannot be approved.">
         <SettingsRows>
