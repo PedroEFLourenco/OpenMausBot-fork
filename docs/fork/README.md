@@ -52,6 +52,17 @@ Do these steps once, in this folder.
 
 Only committed work goes into a build. Commit your changes on `fork/main` first.
 
+### Install a build that is already prepared
+
+When Settings or `pnpm fork:update` has prepared a build, install it:
+
+```bash
+node scripts/fork-update.mjs install
+```
+
+The command quits the running app, keeps it in `~/.openmausbot/fork-update/previous`, installs the prepared build in
+`/Applications` and opens it.
+
 ## Update
 
 **From the app.** Open Settings > General > **Privacy and updates**.

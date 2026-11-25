@@ -10,7 +10,7 @@ export const APPROVED_FILE = join(ROOT, "electron", "fork-approved-hosts.json");
 const SOURCE_DIRS = ["server", "src", "shared", "electron", "companion", "enterprise"];
 const SOURCE_FILE = /\.(?:ts|tsx|mts|mjs|cjs|js)$/;
 const SKIPPED_FILE = /(?:\.test\.|\.node-test\.|\.spec\.|\.e2e\.|\.d\.ts$|\.d\.mts$)/;
-const SKIPPED_DIR = new Set(["node_modules", "dist", "testing", "fixtures", "vendor", "locales", "__snapshots__", "evals"]);
+const SKIPPED_DIR = new Set(["node_modules", "dist", "testing", "fixtures", "vendor", "__snapshots__", "evals"]);
 const URL_HOST = /\b(?:https?|wss?):\/\/([a-z0-9.-]+\.[a-z]{2,})(?=[/:"'`?#)\s\\]|$)/gi;
 /** Hosts that only document an example, never a destination. */
 const EXAMPLE_HOST = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost)$/;

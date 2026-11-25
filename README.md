@@ -80,6 +80,88 @@ Talk to them like contacts. Watch them work. Approve what matters.
 
 > ⚠️ **No affiliation with any cryptocurrency.** OpenMausBot has no token. Any coin using the OpenMausBot, Maus, or SupaMaus name is not created, endorsed, or affiliated with this project or its maintainer. I have received no tokens, payment, or allocation from anyone, and I will not be endorsing any token.
 
+## This fork: build and install
+
+This fork keeps every official update and adds these changes:
+
+- Lower token use: a running Claude Code process gets only the parts of its instructions that changed.
+- No usage analytics, no hosted Cloud, no Composio broker and no `@devs` reports.
+- A network guard that logs, then blocks, hosts that the reviewed source does not name.
+- Its own updater: it merges the official source, keeps these changes, checks them and builds the app on your Mac.
+- Export and import of bots and departments as one local file.
+
+Do not install the official download: it replaces these changes. Build the app from this folder instead.
+
+### What you need
+
+- macOS with the Xcode command line tools (`xcode-select --install`).
+- Node.js 24 or later, and pnpm 10 (`corepack enable`).
+- This folder on the `fork/main` branch, with your changes committed. Only committed work goes into a build.
+- Optional: Claude Code, signed in, to fix update conflicts by itself.
+
+### Install the first time
+
+1. Create the signing certificate, once. With it, macOS keeps your permissions between updates.
+
+   ```bash
+   scripts/fork/signing-cert.sh
+   ```
+
+2. Install the packages.
+
+   ```bash
+   pnpm install
+   ```
+
+3. Build and install the app. The first build can take 30–60 minutes.
+
+   ```bash
+   pnpm fork:install
+   ```
+
+   This command builds `fork/main` in `~/.openmausbot/fork-update/work` and runs the checks. Then it quits the
+   running app, keeps it in `~/.openmausbot/fork-update/previous`, installs the new app in `/Applications` and opens
+   it.
+
+4. When macOS asks, allow Screen Recording, Accessibility and the microphone again.
+
+### Install a build that is already prepared
+
+When Settings or `pnpm fork:update` has prepared a build, install it:
+
+```bash
+node scripts/fork-update.mjs install
+```
+
+### Update
+
+- In the app: Settings > General > **Privacy and updates** > **Check and prepare**, then **Install and restart**.
+- In Terminal:
+
+  ```bash
+  pnpm fork:update
+  ```
+
+  ```bash
+  node scripts/fork-update.mjs install
+  ```
+
+### Go back to the previous build
+
+```bash
+node scripts/fork-update.mjs rollback
+```
+
+### See the state and the log
+
+```bash
+pnpm fork:status
+```
+
+The log is in `~/.openmausbot/fork-update/update.log`. The full guide is in
+[docs/fork/README.md](docs/fork/README.md); the rules every update keeps are in
+[docs/fork/INVARIANTS.md](docs/fork/INVARIANTS.md).
+
 ## Why
 
 One assistant in one box is the wrong shape for agents. OpenMausBot is an independent, open-source project inspired by **Grok Bot** —

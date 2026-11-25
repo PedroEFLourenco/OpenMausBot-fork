@@ -28,7 +28,7 @@ function sourceFiles(): string[] {
     for (const entry of readdirSafe(join(ROOT, dir))) {
       const path = `${dir}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (!["node_modules", "dist", "vendor", "locales", "testing", "fixtures", "evals"].includes(entry.name)) walk(path);
+        if (!["node_modules", "dist", "vendor", "testing", "fixtures", "evals"].includes(entry.name)) walk(path);
       } else if (/\.(?:ts|tsx|mts|mjs|cjs|js)$/.test(entry.name) && !/\.(?:test|node-test|e2e|spec)\./.test(entry.name) && !GUARD_FILES.test(path)) {
         files.push(path);
       }
