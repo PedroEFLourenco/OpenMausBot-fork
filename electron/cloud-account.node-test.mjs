@@ -5,12 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import nativeText from "./native-text.cjs";
 import { accessToken, fixture, until } from "./fixtures/cloud-account.mjs";
-import { cancelSurvey, CHECKOUT_SOURCES, checkoutDestination, cloudMenuSublabel, createCloudAccountStore, cloudOrigin, cloudPlanSnapshot, CLOUD_ORIGIN } from "./cloud-account.mjs";
+import { cancelSurvey, CHECKOUT_SOURCES, checkoutDestination, cloudMenuSublabel, createCloudAccountStore, cloudOrigin, cloudPlanSnapshot } from "./cloud-account.mjs";
 
 
-test("Cloud origin is fixed; only explicit fixtures can use loopback", () => {
-  assert.equal(cloudOrigin(), CLOUD_ORIGIN);
-  for (const value of ["https://attacker.example.test", "http://127.0.0.1:1234", `${CLOUD_ORIGIN}/`, `${CLOUD_ORIGIN}/?paid=true`]) assert.throws(() => cloudOrigin(value));
+test("no Cloud origin is accepted; only explicit fixtures can use loopback", () => {
+  for (const value of ["https://attacker.example.test", "http://127.0.0.1:1234", "https://cloud.example.test", "https://cloud.example.test/?paid=true"]) assert.throws(() => cloudOrigin(value));
   assert.equal(cloudOrigin("http://127.0.0.1:1234", true), "http://127.0.0.1:1234");
   assert.throws(() => cloudOrigin("https://attacker.example.test", true));
 });
@@ -481,7 +480,7 @@ test("only the Admin's own answer ends a sign-in: a 401/403 page from in between
   const f = await fixture(t); await f.connect();
   const paid = { plan: "pro", tier: "max", status: "active", expiresAt: f.now + 3 * 3600_000, version: 1 };
   f.entitlement = paid; await f.client.refresh();
-  // A firewall or bot-check page (Cloudflare serves cloud.openmausbot.com).
+  // A firewall or bot-check page.
   f.sessionPage = 403;
   let state = await f.client.refresh();
   assert.equal(state.status, "connected"); assert.deepEqual(state.entitlement, paid); assert.equal(state.checking, undefined);

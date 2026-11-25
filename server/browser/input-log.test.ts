@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { buildDevsReport } from "../devs-report.ts";
 import { actionKind, botReason, createBrowserInputLog, pageAction } from "./input-log.ts";
 import { BROWSER_STARTING } from "./service.ts";
 
@@ -60,17 +59,5 @@ describe("the browser input log", () => {
     expect(botReason(BROWSER_STARTING), "still starting is not a lost call").toBe("browser_starting");
     expect(botReason("The browser did not answer this agent_browser_click call.")).toBe("call_lost");
     expect(botReason("Something nobody expected")).toBe("engine_error");
-  });
-
-  it("reaches the bug report's diagnostics, and only when there is something to say", () => {
-    const input = {
-      installId: "install", appVersion: "0.0.0", platform: "linux", os: "linux", runsOn: "My Cloud", node: "v0", uptimeSeconds: 60, now: 0,
-      threadId: "thread", messageId: "message", where: "a chat", message: "@devs the browser takes no clicks", bots: [], problems: [], log: [], noSummary: "none",
-    } as unknown as Parameters<typeof buildDevsReport>[0];
-    expect(buildDevsReport(input, []).diagnostics).not.toContain("Browser input");
-    const log = createBrowserInputLog(() => {}, () => Date.UTC(2026, 10, 21));
-    log.record({ who: "app", reason: "queue_halted", what: "input", engine: "agent-browser", transport: "v1", session: "omb-a", count: 7 });
-    expect(buildDevsReport({ ...input, browserInput: log.lines() }, []).diagnostics)
-      .toContain("## Browser input that did not reach the page since the server started\napp queue_halted input agent-browser v1: 7; last 2026-11-21T00:00:00.000Z");
   });
 });

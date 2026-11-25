@@ -430,12 +430,12 @@ test("main wires it to the one rule for this app's own pages, and the preload of
   const main = readFileSync(join(HERE, "main.mjs"), "utf8");
   assert.match(main, /installPlacesTogether\(\{ ipcMain, asking: cloudPageAsking, /);
   assert.match(main, /desktopNotifications\.arrived\(\); placesTogether\.arrived\(\);/);
-  assert.match(main, /try \{ placesTogether\.scopeChanged\(\); \} catch \{\}/, "an account change or sign-out drops the lists at once");
   assert.match(main, /placesTogether\.navigated\(homeOfUrl\(url\)\)/);
   assert.match(main, /powerChecked: async \(\) => \{ const account = cloudAccount; if \(!account\) return false; await account\.refresh\(\); return Date\.now\(\) - \(account\.state\(\)\.verifiedAt \?\? 0\) < 5_000; \}/);
   assert.match(main, /focused: \(\) => powerMonitor\.getSystemIdleState\(60\) !== "locked" && Boolean\(mainWindow && !mainWindow\.isDestroyed\(\) && mainWindow\.isFocused\(\)\)/);
   assert.equal(main.match(/places-together:/g).length, 1, "main sends only that the list changed, never the list");
   const preload = readFileSync(join(HERE, "preload.cjs"), "utf8");
+  assert.match(preload, /  placesTogether: cloudDesktop \? \{/);
   assert.match(preload.match(/const REMOTE_SAFE = new Set\(\[([^\]]*)\]\)/)[1], /"placesTogether"/);
   const bridge = preload.slice(preload.indexOf("  placesTogether: "), preload.indexOf("  twoPlaces: {"));
   assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:changed"', '"places-together:changed"', '"places-together:new-bot-choice"', '"places-together:new-bot"']);
@@ -635,7 +635,7 @@ function loadPreload() {
   } };
   const preload = require.resolve("./preload.cjs");
   delete require.cache[preload];
-  process.argv.push("--omb-company-desktop=1");
+  process.argv.push("--omb-company-desktop=1", "--omb-cloud-desktop=1");
   try { require(preload); } finally { process.argv.pop(); if (held) require.cache[electron] = held; else delete require.cache[electron]; delete require.cache[preload]; }
   return { api, channels, invoked };
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { createCloudComputerCounters } from "./cloud-computer-counters.ts";
-import { buildDevsReport } from "./devs-report.ts";
 
 describe("cloud computer counts", () => {
   it("keeps numbers and waiting time per computer, and says them in one line each, most recent first", () => {
@@ -27,15 +26,5 @@ describe("cloud computer counts", () => {
     for (let index = 0; index < 21; index++) counters.count(`bx_${String(index).padStart(8, "0")}`, "wakes");
     expect(counters.lines()).toHaveLength(20);
     expect(counters.snapshot("bx_00000000")).toBeNull();
-  });
-
-  it("reach the bug report's diagnostics, and only when there is something to say", () => {
-    const input = {
-      installId: "install", appVersion: "0.0.0", platform: "darwin", os: "darwin", runsOn: "desktop", node: "v0", uptimeSeconds: 60, now: 0,
-      threadId: "thread", messageId: "message", where: "a chat", message: "@devs the computer got stuck", bots: [], problems: [], log: [], noSummary: "none",
-    } as unknown as Parameters<typeof buildDevsReport>[0];
-    expect(buildDevsReport(input, []).diagnostics).not.toContain("Cloud computers since the server started");
-    const report = buildDevsReport({ ...input, cloudComputers: ["bx_aaaaaaaa: 52 calls unanswered; last 2026-11-14T10:00:00.000Z"] }, []);
-    expect(report.diagnostics).toContain("## Cloud computers since the server started\nbx_aaaaaaaa: 52 calls unanswered");
   });
 });

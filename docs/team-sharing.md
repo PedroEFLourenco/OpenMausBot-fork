@@ -61,9 +61,9 @@ or the person's own when the team has each person connect GitHub; the team's Rul
 reader's caps (1 MB for bot.md or team.md, 4 MB and 300 files in all, only the files it names). Without a connection,
 the not-found sentence adds "If the repository is private, connect GitHub in Apps first."
 
-Both go from the server through the connected-apps service (Composio's GitHub tools, `server/share-github-repo.ts`): the
-token never reaches the app or a model. The tool names and answer shapes follow Composio's documentation and are
-checked against a fake in tests, not yet against the live service.
+Both go from the server through Composio (its GitHub tools, `server/share-github-repo.ts`): the token never reaches the
+app or a model. The tool names and answer shapes follow Composio's documentation and are checked against a fake in
+tests, not yet against the live service.
 
 ## A team's own templates
 

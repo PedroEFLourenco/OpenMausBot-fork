@@ -105,19 +105,19 @@ describe("My Cloud takes a routine", () => {
 });
 
 describe("My Cloud takes an app event", () => {
-  const appEvents = (service: { available: true } | { available: false; reason: "self-hosted" | "unavailable" }) => {
+  const appEvents = (service: { available: true } | { available: false; reason: "self-hosted" | "unavailable" | "off" }) => {
     const adopted: string[] = [];
     return { adopted, list: () => [], remove: async () => false, service: () => service,
       adopt: async (record: { id: string }) => { adopted.push(record.id); return record as never; } };
   };
   const event = { id: "t1", botId: "b1", name: "Reply to email", prompt: "Draft a reply.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", config: {}, enabled: true };
 
-  it("refuses it for good while connected apps are not set up there, so the move goes on without it", async () => {
-    for (const reason of ["unavailable", "self-hosted"] as const) {
+  it("refuses it for good with one sentence while app events are off there, so the move goes on without it", async () => {
+    for (const reason of ["unavailable", "self-hosted", "off"] as const) {
       const there = appEvents({ available: false, reason });
       const answer = await take(deps(HERE, { appEvents: () => there as never }), itemKey.moved("app-event", "t1"), event);
       expect(answer).toMatchObject({ status: 409, body: { final: true } });
-      expect(answer.body.error).toMatch(/stays on the computer it came from/u);
+      expect(answer.body.error).toBe("This app automation stays on the computer it came from: My Cloud cannot watch apps. Use a schedule or a webhook here instead.");
       expect(there.adopted).toEqual([]);
     }
   });

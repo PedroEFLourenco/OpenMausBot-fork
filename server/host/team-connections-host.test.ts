@@ -10,6 +10,7 @@ import { McpOAuthManager } from "../mcp-oauth.ts";
 import { personKey } from "../person-key.ts";
 import { excludedWorkspaceAuthPath } from "../workspace-backup-policy.ts";
 import { appsFromCreator } from "../inherited-apps.ts";
+import { memberComposioUser } from "../team-connections.ts";
 import { APP_TOOLS_ENV } from "../connector-app-tools.ts";
 import { createTeamConnectionsHost } from "./team-connections-host.ts";
 
@@ -17,8 +18,12 @@ const ADA = personKey({ id: "", email: "ada@acme.test" });
 const BEN = personKey({ id: "", email: "ben@acme.test" });
 const CLEO = personKey({ id: "", email: "cleo@acme.test" });
 const OLIVE = personKey({ id: "", email: "olive@acme.test" });
-const ADA_ACCESS = { url: "https://broker.test", token: "a".repeat(64) };
-const CLEO_ACCESS = { url: "https://broker.test", token: "c".repeat(64) };
+const TEAM = { id: "team-acme-1", name: "Acme" };
+const KEY = "ak_team_project_key";
+const TEAM_USER = "openmausbot_team";
+const ADA_ACCESS = { composio: { apiKey: KEY, userId: memberComposioUser(TEAM.id, ADA) } };
+const CLEO_ACCESS = { composio: { apiKey: KEY, userId: memberComposioUser(TEAM.id, CLEO) } };
+const own = (cfg: AppConfig) => cfg.composio?.userId !== TEAM_USER;
 
 /** Ada's private chat, Cleo's, Olive's, a group chat, the bot's main chat and a thread a bot opened for work handed on. Who each
  * turn acts for is acting-person.ts's answer (the `requester`); "" is a turn that acts for nobody, as a routine's. */
@@ -37,22 +42,22 @@ const ROSTER = [
 function setup(options: { team?: boolean; requester?: Record<string, string>; servers?: Record<string, unknown>; roster?: typeof ROSTER; fullAccess?: (botId: string, threadId: string) => boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-team-connections-"));
   const requester = { "ada-chat": ADA, "cleo-chat": CLEO, "room-chat": ADA, "main-chat": ADA, "work-chat": ADA, "ada-work": ADA, "cleo-work": CLEO, ...options.requester };
-  const cfg = { mcpServers: options.servers ?? {
+  const cfg = { composio: { apiKey: KEY, userId: TEAM_USER }, mcpServers: options.servers ?? {
     mail: { type: "http", url: "https://mail.example/mcp", headers: { Authorization: "Bearer team-mail-key" }, enabled: true },
     console: { type: "http", url: "https://console.example/mcp", headers: { Authorization: "Bearer team-console-key" }, enabled: true },
   } } as unknown as AppConfig;
   const minted: Array<{ threadId: string; connectorsFor?: string }> = [];
   const composio = {
     configured: () => true,
-    mcpIntegration: vi.fn(async (_cfg: AppConfig, context: { commsToken: string; as?: unknown }) => ({ command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: context.as ? "own" : "team" } })),
-    connectedServices: vi.fn(async (_cfg: AppConfig, as?: { token: string }) => (as?.token === ADA_ACCESS.token || as?.token === CLEO_ACCESS.token
+    mcpIntegration: vi.fn(async (cfg: AppConfig, context: { commsToken: string }) => ({ command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: own(cfg) ? "own" : "team" } })),
+    connectedServices: vi.fn(async (cfg: AppConfig) => (own(cfg)
       ? { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", status: "ACTIVE", alias: "own@gmail.example" }] } } : {})),
     verifiedConnectedServiceSlugs: vi.fn(async () => ["google_search_console"] as readonly string[]),
     authorizeService: vi.fn(),
     removeService: vi.fn(),
   };
   const host = createTeamConnectionsHost({
-    team: options.team === false ? null : { id: "team-acme-1", name: "Acme" },
+    team: options.team === false ? null : TEAM,
     dataDir, cfg: () => cfg, adminOrigin: "https://cloud.example.test", harnessUrl: "http://127.0.0.1:1",
     audienceOf: (threadId) => (options.team === false ? "team" : AUDIENCES[threadId] ?? "team"),
     requester: (threadId) => requester[threadId as keyof typeof requester] ?? null,
@@ -65,26 +70,20 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
     isOwnerLive: () => true,
     ...(options.roster ? { roster: () => options.roster! } : {}),
     ...(options.fullAccess ? { fullAccess: options.fullAccess } : {}),
-    brokerUrl: () => ADA_ACCESS.url,
     composio: composio as never,
   });
   return { host, dataDir, minted, composio };
 }
 
-/** Ada has her own installation, and her own key for the mail server; Gmail and mail are each person's. With `cleo`, Cleo
- * has her own installation and key too. */
-function adaConnected(host: ReturnType<typeof setup>["host"], dataDir: string, options: { cleo?: boolean } = {}) {
+/** Ada has her own Composio user in the team's project, and her own key for the mail server; Gmail and mail are each
+ * person's. With `cleo`, Cleo has her own user and key too. */
+async function adaConnected(host: ReturnType<typeof setup>["host"], options: { cleo?: boolean } = {}) {
   host.scopes.set("app", "gmail", "person");
   host.scopes.set("mcp", "mail", "person");
-  const file = join(dataDir, "people-connections", "apps.json");
   host.people.putKey(ADA, "ada@acme.test", "mail", { url: "https://mail.example/mcp", header: "Authorization", value: "Bearer ada-own-mail-key" });
   if (options.cleo) host.people.putKey(CLEO, "cleo@acme.test", "mail", { url: "https://mail.example/mcp", header: "Authorization", value: "Bearer cleo-own-mail-key" });
-  // As ensureAppsAccess saves it after the service registered her.
-  (host.people as unknown as { write(name: string, value: unknown): void }).write("apps.json", { v: 1, brokerUrl: ADA_ACCESS.url, people: {
-    [ADA]: { email: "ada@acme.test", installationId: "inst-ada", token: ADA_ACCESS.token },
-    ...(options.cleo ? { [CLEO]: { email: "cleo@acme.test", installationId: "inst-cleo", token: CLEO_ACCESS.token } } : {}),
-  } });
-  return file;
+  expect(await host.people.ensureAppsAccess(ADA, "ada@acme.test")).toEqual(ADA_ACCESS);
+  if (options.cleo) expect(await host.people.ensureAppsAccess(CLEO, "cleo@acme.test")).toEqual(CLEO_ACCESS);
 }
 
 describe("whose connection a turn may use", () => {
@@ -129,10 +128,10 @@ describe("whose connection a turn may use", () => {
     expect(setup({ team: false }).host.actsForAdmin("ada-chat"), "off a Team Cloud").toBe(true);
   });
 
-  it("opens work a person's request hands on in the receiving bot's chat with them, when they connected anything of their own", () => {
-    const { host, dataDir } = setup({ requester: { "main-chat": CLEO, "work-chat": "" } });
+  it("opens work a person's request hands on in the receiving bot's chat with them, when they connected anything of their own", async () => {
+    const { host } = setup({ requester: { "main-chat": CLEO, "work-chat": "" } });
     expect(host.handOnFor("room-chat", "g"), "nothing of hers connected: the work opens where it always did").toBeNull();
-    adaConnected(host, dataDir);
+    await adaConnected(host);
     for (const thread of ["room-chat", "ada-chat"]) expect(host.handOnFor(thread, "g"), thread).toBe(ADA);
     expect(host.handOnFor("main-chat", "g"), "Cleo connected nothing of hers").toBeNull();
     expect(host.handOnFor("work-chat", "g"), "work nobody's request started").toBeNull();
@@ -146,8 +145,8 @@ describe("whose connection a turn may use", () => {
 
 describe("apps each person connects", () => {
   it("mounts a member's own bridge only in her own chats, minted for her, and in no other", async () => {
-    const { host, dataDir, minted } = setup({ requester: { "main-chat": CLEO } });
-    adaConnected(host, dataDir);
+    const { host, minted } = setup({ requester: { "main-chat": CLEO } });
+    await adaConnected(host);
     const own = await host.appsIntegrations({ id: "scout", name: "Scout" }, "ada-chat", "gen-1");
     expect(own.composio?.env.AS).toBe("team");
     expect(own.composioOwn?.env.AS).toBe("own");
@@ -161,19 +160,19 @@ describe("apps each person connects", () => {
       expect(elsewhere.composioOwn, `${thread}: others read it, or it is someone else's`).toBeUndefined();
     }
     const admin = setup({ requester: { "ada-chat": BEN } });
-    adaConnected(admin.host, admin.dataDir);
+    await adaConnected(admin.host);
     expect((await admin.host.appsIntegrations({ id: "scout", name: "Scout" }, "ada-chat", "gen-1")).composioOwn).toBeUndefined();
   });
 
   it("never gives one person's work another's: work Ada's request handed on gets only Ada's, Cleo's only Cleo's", async () => {
-    const { host, dataDir, minted, composio } = setup();
-    adaConnected(host, dataDir, { cleo: true });
+    const { host, minted, composio } = setup();
+    await adaConnected(host, { cleo: true });
     await host.appsIntegrations({ id: "helper", name: "Helper" }, "ada-work", "gen-ada");
     await host.appsIntegrations({ id: "helper", name: "Helper" }, "cleo-work", "gen-cleo");
     await host.appsIntegrations({ id: "scout", name: "Scout" }, "room-chat", "gen-room");
     expect(minted.filter((entry) => entry.connectorsFor).map((entry) => [entry.threadId, entry.connectorsFor])).toEqual([["ada-work", ADA], ["cleo-work", CLEO]]);
-    const owns = composio.mcpIntegration.mock.calls.map(([, context]) => context as typeof context & { threadId: string }).filter((context) => context.as);
-    expect(owns.map((context) => [context.threadId, context.as])).toEqual([["ada-work", ADA_ACCESS], ["cleo-work", CLEO_ACCESS]]);
+    const owns = composio.mcpIntegration.mock.calls.filter(([cfg]) => own(cfg)).map(([cfg, context]) => [(context as typeof context & { threadId: string }).threadId, cfg.composio]);
+    expect(owns).toEqual([["ada-work", ADA_ACCESS.composio], ["cleo-work", CLEO_ACCESS.composio]]);
     // A bridge minted for one person is refused in a turn that acts for the other, and anywhere others read, on every call.
     expect(host.relayActor({ threadId: "ada-work", generation: "gen-ada", connectorsFor: ADA })).toEqual({ access: ADA_ACCESS });
     expect(host.relayActor({ threadId: "ada-work", generation: "gen-ada", connectorsFor: CLEO }).refusal).toMatch(/cleo@acme.test's own apps, and this turn no longer acts for cleo@acme.test/);
@@ -190,9 +189,9 @@ describe("apps each person connects", () => {
     expect(room).not.toMatch(/own-mail-key/);
   });
 
-  it("relays a member's own bridge to her installation, and refuses it once the turn doesn't act for her", () => {
-    const { host, dataDir } = setup({ requester: { "room-chat": "" } });
-    adaConnected(host, dataDir);
+  it("relays a member's own bridge to her own Composio user, and refuses it once the turn doesn't act for her", async () => {
+    const { host } = setup({ requester: { "room-chat": "" } });
+    await adaConnected(host);
     expect(host.relayActor({ threadId: "ada-chat", generation: "g", connectorsFor: ADA })).toEqual({ access: ADA_ACCESS });
     expect(host.relayActor({ threadId: "ada-chat", generation: "g" })).toEqual({});
     const refused = host.relayActor({ threadId: "cleo-chat", generation: "g", connectorsFor: ADA }).refusal;
@@ -200,23 +199,23 @@ describe("apps each person connects", () => {
     expect(refused, "never worked around").toContain("Don't try it another way (the browser or another tool).");
     expect(host.relayActor({ threadId: "room-chat", generation: "g", connectorsFor: ADA }).refusal).toMatch(/no longer acts for ada@acme.test/);
     const admin = setup({ requester: { "ada-chat": BEN } });
-    adaConnected(admin.host, admin.dataDir);
+    await adaConnected(admin.host);
     expect(admin.host.relayActor({ threadId: "ada-chat", generation: "g", connectorsFor: ADA }).refusal).toMatch(/no longer acts for/);
-    // Her installation went (she disconnected, or left): one line with where to connect again.
+    // She has no apps of her own here (she left, or never connected): one line with where to connect again.
     const gone = setup();
     gone.host.scopes.set("app", "gmail", "person");
     expect(gone.host.relayActor({ threadId: "ada-chat", generation: "g", connectorsFor: ADA }).refusal).toMatch(/own apps aren't connected here any more.*"Connect your apps again here: https:\/\/cloud.example.test\/cloud\/team\/team-acme-1"/);
   });
 
   it("gives a bot a Chief made the Chief's grants, never a connection: each turn still gets only its own person's", async () => {
-    const { host, dataDir, composio } = setup({ requester: { "main-chat": CLEO } });
-    adaConnected(host, dataDir);
+    const { host, composio } = setup({ requester: { "main-chat": CLEO } });
+    await adaConnected(host);
     const inherited = appsFromCreator({ createdBy: "ada@acme.test", connectorTools: { gmail: { tools: "*" } } }, { createdBy: "ada@acme.test" });
     const made = { id: "scout-helper", name: "Scout's helper", ...inherited };
     for (const thread of ["ada-chat", "cleo-chat", "main-chat"]) await host.appsIntegrations(made, thread, "gen-1");
-    const contexts = composio.mcpIntegration.mock.calls.map(([, context]) => context as typeof context & { threadId: string; connectorTools?: unknown });
-    expect(contexts.every((context) => JSON.stringify(context.connectorTools) === JSON.stringify({ gmail: { tools: "*" } }))).toBe(true);
-    expect(contexts.filter((context) => context.as).map((context) => [context.threadId, context.as])).toEqual([["ada-chat", ADA_ACCESS]]);
+    const calls = composio.mcpIntegration.mock.calls.map(([cfg, context]) => ({ cfg, context: context as typeof context & { threadId: string; connectorTools?: unknown } }));
+    expect(calls.every(({ context }) => JSON.stringify(context.connectorTools) === JSON.stringify({ gmail: { tools: "*" } }))).toBe(true);
+    expect(calls.filter(({ cfg }) => own(cfg)).map(({ cfg, context }) => [context.threadId, cfg.composio])).toEqual([["ada-chat", ADA_ACCESS.composio]]);
     expect(await host.callRefusal({ threadId: "cleo-chat", generation: "gen-1" }, [{ slug: "GMAIL_FETCH_EMAILS" }]), "Cleo's chat never reaches Ada's Gmail").toMatch(/Connect your Gmail/);
   });
 
@@ -227,8 +226,8 @@ describe("apps each person connects", () => {
     await host.appsIntegrations(scout, "work-chat", "g2");
     await host.appsIntegrations({ id: "mausbot", name: "MausBot" }, "work-chat", "g3");
     await host.appsIntegrations({ ...scout, connectorScopes: { apps: { gmail: "read" } } }, "work-chat", "g4");
-    const offered = composio.mcpIntegration.mock.calls.map(([, context]) => context as typeof context & { connectorTools?: unknown })
-      .filter((context) => !context.as).map((context) => context.connectorTools);
+    const offered = composio.mcpIntegration.mock.calls.filter(([cfg]) => !own(cfg))
+      .map(([, context]) => (context as typeof context & { connectorTools?: unknown }).connectorTools);
     expect(offered).toEqual([
       { gmail: { tools: "*" } },
       { gmail: { tools: "*" }, composio: { tools: ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"] } },
@@ -238,8 +237,8 @@ describe("apps each person connects", () => {
   });
 
   it("refuses a person's app through the team's bridge, and a team app through her own", async () => {
-    const { host, dataDir } = setup({ requester: { "main-chat": "" } });
-    adaConnected(host, dataDir);
+    const { host } = setup({ requester: { "main-chat": "" } });
+    await adaConnected(host);
     const team = { threadId: "main-chat", generation: "g" };
     const nobody = await host.callRefusal(team, [{ slug: "GMAIL_FETCH_EMAILS" }]);
     expect(nobody).toMatch(/Gmail is each person's own in Acme, and this work doesn't act for one person/);
@@ -295,7 +294,7 @@ describe("apps each person connects", () => {
     const SERVERS = { gmail: { type: "http", url: "https://mail.example/mcp", headers: {} }, calendar: { type: "http", url: "https://calendarmcp.googleapis.com/mcp/v1", headers: {} } } as Record<string, McpServerSpec>;
     const SCOUT = { id: "scout", name: "Scout" };
     const open = { servers: SERVERS, bridged: true, blocked: () => undefined };
-    /** Calendar connected on the team's installation, read the way a turn reads it: with its connected-apps bridge. */
+    /** Calendar connected for the team, read the way a turn reads it: with its connected-apps bridge. */
     async function calendarConnected(options: { team?: boolean } = {}) {
       const made = setup(options);
       made.composio.connectedServices.mockImplementation(async () => ({ googlecalendar: { connected: true, pending: false, status: "ACTIVE", accounts: [] } }) as never);
@@ -352,8 +351,8 @@ const BOT = { id: "bot-1", name: "Bot" };
 
 describe("MCP servers each person connects", () => {
   it("gives a turn that acts for her her key, never the team's, and no other turn either", async () => {
-    const { host, dataDir } = setup({ requester: { "main-chat": "" } });
-    adaConnected(host, dataDir);
+    const { host } = setup({ requester: { "main-chat": "" } });
+    await adaConnected(host);
     const own = await host.turnMcp(BOT, "ada-chat", "g");
     expect(own.mail).toEqual({ type: "http", url: "https://mail.example/mcp", headers: { Authorization: "Bearer ada-own-mail-key" } });
     expect(own.console, "the team's server is the team's, with its key").toEqual({ type: "http", url: "https://console.example/mcp", headers: { Authorization: "Bearer team-console-key" } });
@@ -365,26 +364,26 @@ describe("MCP servers each person connects", () => {
       expect(JSON.stringify(elsewhere), thread).not.toContain("team-mail-key");
     }
     const admin = setup({ requester: { "ada-chat": BEN } });
-    adaConnected(admin.host, admin.dataDir);
+    await adaConnected(admin.host);
     expect((await admin.host.turnMcp(BOT, "ada-chat", "g")).mail, "Ben writing in Ada's chat").toBeUndefined();
     expect(host.engineMcp(BOT).mail, "with no conversation in view: the team's only").toBeUndefined();
   });
 
   it("pins a member's key to the server's address: re-pointed, it is not sent", async () => {
-    const { host, dataDir } = setup({ servers: { mail: { type: "http", url: "https://elsewhere.example/mcp", headers: {}, enabled: true } } });
-    adaConnected(host, dataDir);
+    const { host } = setup({ servers: { mail: { type: "http", url: "https://elsewhere.example/mcp", headers: {}, enabled: true } } });
+    await adaConnected(host);
     expect((await host.turnMcp(BOT, "ada-chat", "g")).mail).toBeUndefined();
   });
 
-  it("keeps members' keys in a folder of its own that no backup carries", () => {
+  it("keeps members' keys in a folder of its own that no backup carries", async () => {
     const { host, dataDir } = setup();
-    adaConnected(host, dataDir);
+    await adaConnected(host);
     const folder = join(dataDir, "people-connections");
     if (process.platform !== "win32") {
       expect(statSync(folder).mode & 0o777).toBe(0o700);
       expect(statSync(join(folder, "mcp-keys.json")).mode & 0o777).toBe(0o600);
     }
-    for (const file of ["people-connections/mcp-keys.json", "people-connections/apps.json", `people-connections/mcp-oauth/${ADA}.json`]) expect(excludedWorkspaceAuthPath(file), file).toBe(true);
+    for (const file of ["people-connections/mcp-keys.json", "people-connections/project-apps.json", `people-connections/mcp-oauth/${ADA}.json`]) expect(excludedWorkspaceAuthPath(file), file).toBe(true);
     expect(excludedWorkspaceAuthPath("team-connection-scopes.json"), "the scopes hold no secret").toBe(false);
     host.forgetServer("mail");
     expect(readFileSync(join(folder, "mcp-keys.json"), "utf8")).not.toContain("ada-own-mail-key");
@@ -393,9 +392,9 @@ describe("MCP servers each person connects", () => {
 });
 
 describe("what the bot and the admins are told", () => {
-  it("tells a turn that acts for her what is hers and how to connect the rest; one that acts for nobody, why and what to do", () => {
-    const { host, dataDir } = setup({ requester: { "main-chat": "" } });
-    adaConnected(host, dataDir);
+  it("tells a turn that acts for her what is hers and how to connect the rest; one that acts for nobody, why and what to do", async () => {
+    const { host } = setup({ requester: { "main-chat": "" } });
+    await adaConnected(host);
     host.scopes.set("app", "outlook", "person");
     const own = host.prompt("ada-work", "g", { composioOwn: {}, custom: { mail: {} } });
     expect(own).toContain("Gmail and Outlook are ada@acme.test's own: use them through the own_apps tools");
@@ -418,9 +417,9 @@ describe("what the bot and the admins are told", () => {
     expect(setup().host.prompt("room-chat", "g", {}), "nothing each person's: nothing said").toBe("");
   });
 
-  it("says whose own account a step used: a person's app through her bridge, or a person's server, in a turn that acts for her", () => {
-    const { host, dataDir } = setup({ requester: { "main-chat": "" } });
-    adaConnected(host, dataDir);
+  it("says whose own account a step used: a person's app through her bridge, or a person's server, in a turn that acts for her", async () => {
+    const { host } = setup({ requester: { "main-chat": "" } });
+    await adaConnected(host);
     const named = (tool: string, input?: unknown, thread = "ada-work") => host.toolWhose(thread, "g", tool, input);
     expect(named("mcp__own_apps__GMAIL_FETCH_EMAILS")).toEqual({ whose: { person: "ada@acme.test", app: "Gmail" } });
     expect(named("mcp__own_apps__COMPOSIO_MULTI_EXECUTE_TOOL", JSON.stringify({ tools: [{ tool_slug: "GMAIL_SEND_EMAIL" }] })), "a meta-tool names its app tools").toEqual({ whose: { person: "ada@acme.test", app: "Gmail" } });
@@ -433,20 +432,21 @@ describe("what the bot and the admins are told", () => {
     expect(host.toolWhose("ada-work", undefined, "mcp__own_apps__GMAIL_FETCH_EMAILS"), "no turn running").toEqual({});
     expect(named("mcp__own_apps__GMAIL_FETCH_EMAILS", undefined, "room-chat"), "a chat others read uses none of hers").toEqual({});
     const cleos = setup();
-    adaConnected(cleos.host, cleos.dataDir);
+    await adaConnected(cleos.host);
     expect(cleos.host.toolWhose("cleo-work", "g", "mcp__own_apps__GMAIL_FETCH_EMAILS"), "Cleo connected nothing of hers").toEqual({});
     expect(cleos.host.toolWhose("cleo-work", "g", "mcp__mail__read_inbox")).toEqual({});
     const named2 = setup();
-    adaConnected(named2.host, named2.dataDir);
+    await adaConnected(named2.host);
     expect(named2.host.toolWhose("ada-chat", "g", "mcp__own_apps__GMAIL_FETCH_EMAILS")).toEqual({ whose: { person: "ada@acme.test", app: "Gmail" } });
   });
 
   it("says who connected what for the admin read, by address, never a secret", async () => {
-    const { host, dataDir } = setup();
-    adaConnected(host, dataDir);
+    const { host } = setup();
+    await adaConnected(host);
     const extras = await host.adminExtras();
     expect(extras).toEqual({ scopes: { apps: ["gmail"], mcp: ["mail"] }, people: { apps: { gmail: ["ada@acme.test"] }, mcp: { mail: ["ada@acme.test"] } } });
-    expect(JSON.stringify(extras)).not.toMatch(/ada-own-mail-key|aaaaaaaa/);
+    expect(JSON.stringify(extras)).not.toMatch(/ada-own-mail-key/);
+    expect(JSON.stringify(extras)).not.toContain(KEY);
     expect(await setup({ team: false }).host.adminExtras()).toEqual({});
   });
 });
@@ -475,7 +475,7 @@ describe("the connected apps a turn's app tools come from", () => {
     expect(appTools(await host.appsIntegrations(bot, "main-chat", "g3")), "Gmail was disconnected meanwhile").toEqual([]);
   });
 
-  it("waits a few seconds at most for an installation's first answer, and reads again soon after a failed one", async () => {
+  it("waits a few seconds at most for the first answer, and reads again soon after a failed one", async () => {
     vi.useFakeTimers();
     const hanging = setup({ team: false });
     hanging.composio.connectedServices.mockImplementation(() => new Promise<never>(() => {}));
@@ -484,7 +484,7 @@ describe("the connected apps a turn's app tools come from", () => {
     expect(appTools(await first), "no answer yet: this turn goes without").toEqual([]);
 
     const { host, composio } = setup({ team: false });
-    composio.connectedServices.mockRejectedValueOnce(new Error("broker down")).mockResolvedValue(GMAIL as never);
+    composio.connectedServices.mockRejectedValueOnce(new Error("Composio is unavailable")).mockResolvedValue(GMAIL as never);
     expect(appTools(await host.appsIntegrations(bot, "main-chat", "g1"))).toEqual([]);
     expect(appTools(await host.appsIntegrations(bot, "main-chat", "g2"))).toEqual([]);
     expect(composio.connectedServices, "not read again at once").toHaveBeenCalledTimes(1);

@@ -37,7 +37,6 @@ function probe(overrides: { files?: Record<string, string | null>; lists?: Recor
     list: (path) => lists[path] ?? [],
     run: async (command) => ({ ok: false, stdout: "", stderr: "", missing: false, ...commands[command] }),
     freeBytes: () => 412 * GB,
-    clockOffset: async () => 200,
     serverAnswers: async () => false,
     ...rest,
   };
@@ -62,7 +61,7 @@ describe("doctor --host", () => {
       "ok    8 CPUs, 32 GB memory (a team of 20 needs 8 CPUs and 16 GB)",
       "ok    Port 8799 is free for the server",
       "ok    Ports 80 and 443 are free",
-      "ok    Clock is within 1 s of network time (signed requests allow 300 s)",
+      "ok    Clock is kept synchronised",
       "Ready.",
     ]);
   });
@@ -79,7 +78,6 @@ describe("doctor --host", () => {
     ["a stopped Docker daemon", { commands: { docker: { stderr: "Cannot connect to the Docker daemon. Is the docker daemon running?" } } }, "containers", "systemctl enable --now docker"],
     ["under 10 GB free", { freeBytes: () => 6 * GB }, "disk", "--data-dir"],
     ["under 2 GB memory", { memoryBytes: 1 * 2 ** 30 }, "size", "larger server"],
-    ["a clock 10 minutes off", { clockOffset: async () => 600_000 }, "clock", "timedatectl set-ntp true"],
     ["a processor we build nothing for", { arch: "s390x" }, "arch", "x86_64"],
     ["the server's port taken by another program", { files: { "/proc/net/tcp": tcp(22, 8799) } }, "port", "--port N"],
   ] as const)("fails on %s (exit 7) and says the fix in one line", async (_name, overrides, id, fix) => {
@@ -118,7 +116,8 @@ describe("doctor --host", () => {
 
   it("warns, and still passes, on what a standalone server can live with", async () => {
     const checks = await checkHost(probe({
-      arch: "arm64", cpus: 2, memoryBytes: 4 * 2 ** 30, freeBytes: () => 40 * GB, clockOffset: async () => 45_000,
+      arch: "arm64", cpus: 2, memoryBytes: 4 * 2 ** 30, freeBytes: () => 40 * GB,
+      commands: { timedatectl: { ok: true, stdout: "no\n" } },
       files: { "/etc/os-release": 'PRETTY_NAME="Fedora Linux 40"\nID=fedora\nVERSION_ID=40\n', "/sys/dev/block/253:0/dm/uuid": null, "/proc/net/tcp": tcp(22, 443) },
     }), OPTIONS);
     expect(checks.filter((check) => check.status === "warn").map((check) => check.id).sort())
@@ -126,7 +125,7 @@ describe("doctor --host", () => {
     const report = hostReport(checks);
     expect(report.exitCode).toBe(0);
     expect(report.human.at(-1)).toBe("Ready, with 7 warnings.");
-    expect(byId(checks, "clock")!.message).toBe("Clock is 45 s ahead of network time");
+    expect(byId(checks, "clock")!.message).toBe("Clock is not kept synchronised");
   });
 
   it("needs ports 80 and 443 for --domain, unless this server already answers", async () => {
@@ -142,9 +141,9 @@ describe("doctor --host", () => {
     expect([...listeningPorts(probe({ files: { "/proc/net/tcp": tcp(22, 8799), "/proc/net/tcp6": tcp(443) } }))].sort((a, b) => a - b)).toEqual([22, 443, 8799]);
   });
 
-  it("says when the clock cannot be compared, and passes when NTP keeps it", async () => {
-    expect(byId(await checkHost(probe({ clockOffset: async () => null }), OPTIONS), "clock")!.status).toBe("ok");
-    expect(byId(await checkHost(probe({ clockOffset: async () => null, commands: { timedatectl: { ok: true, stdout: "no\n" } } }), OPTIONS), "clock"))
+  it("passes when NTP keeps the clock, and warns when it does not", async () => {
+    expect(byId(await checkHost(probe({}), OPTIONS), "clock")!.status).toBe("ok");
+    expect(byId(await checkHost(probe({ commands: { timedatectl: { ok: true, stdout: "no\n" } } }), OPTIONS), "clock"))
       .toMatchObject({ status: "warn", fix: "sudo timedatectl set-ntp true" });
   });
 

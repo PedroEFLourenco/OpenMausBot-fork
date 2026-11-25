@@ -125,7 +125,7 @@ window.fetch = async (input, init) => {
   const path = new URL(url, location.href).pathname;
   if (!path.startsWith("/api/")) return realFetch(input, init);
   const body = path.endsWith("/saved-logins") ? { choices: [] }
-    : path === "/api/connectors/catalog" ? { cards: [GITHUB], source: "api", configured: true, mode: "managed" }
+    : path === "/api/connectors/catalog" ? { cards: [GITHUB], source: "api", configured: true, mode: "self-hosted" }
       : path === "/api/connectors" ? { services: { github: { connected: false } } }
         : {};
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });

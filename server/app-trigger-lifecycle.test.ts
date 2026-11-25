@@ -25,7 +25,6 @@ async function harness(overrides: Partial<AppTriggerBroker>) {
   folders.push(dir);
   const enqueue = vi.fn(() => ({ id: "run" }));
   const broker: AppTriggerBroker = {
-    triggerTypes: async () => ({}),
     triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
     create: async () => ({ triggerId: "remote" }), setEnabled: async () => {}, remove: async () => {},
     inventory: async () => inventory, poll: async () => ({ events: [], cursor: 0 }), testEvent: async () => {}, ...overrides,

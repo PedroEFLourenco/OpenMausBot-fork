@@ -196,10 +196,8 @@ Read at the commit that adds the customer-run mode. "Built" means the code is in
   while paused.
 - **Emailed sign-in codes pass through us unless the customer sets a mail server.** Pairing codes never do. So
   principle 2 holds for sign-in by pairing code always, and by emailed code only with `OMB_SIGNIN_SMTP_URL`.
-- **The home's own traffic is unchanged by connecting.** A report a person sends by tagging `@devs` carries their
-  message, the bot's name and recent log lines to us, and its status is asked hourly while it is open; browser
-  analytics are on until a person turns them off. Principle 6 is about the connector; these are the docs page's
-  "What your server itself still sends".
+- **The home's own traffic is unchanged by connecting.** Principle 6 is about the connector; the docs page's "What
+  your server itself still sends" lists that traffic.
 - **Connector images are not signed.** Only the owner replaces the connector on a customer-run server, and never
   with an older one, but what they install is trusted by its digest and our registry alone. Planned: a signing key's
   public half built into the connector, the signature of the new image's digest checked in `images.ts` before it

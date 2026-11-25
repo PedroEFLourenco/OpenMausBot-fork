@@ -13,7 +13,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@/state/store", () => ({
   api: vi.fn(async (path: string) => {
-    if (path === "/api/connectors/catalog") return { cards: fixture.cards, source: "api", configured: true, mode: "managed", setup: "ready" };
+    if (path === "/api/connectors/catalog") return { cards: fixture.cards, source: "api", configured: true, mode: "self-hosted", setup: "ready" };
     if (path.startsWith("/api/connectors/suggestions")) return { cards: [], pick: "available" };
     throw new Error(`unexpected ${path}`);
   }),
@@ -32,7 +32,6 @@ vi.mock("@/lib/connected-apps", () => ({
   rememberConnectorStatus: () => {},
 }));
 vi.mock("@/lib/connected-apps-cache", () => ({ readCachedInventory: () => null, writeCachedInventory: () => {} }));
-vi.mock("@/lib/product-events", () => ({ connectorConnect: vi.fn() }));
 vi.mock("./McpServersPanel", () => ({ McpServersPanel: () => null }));
 vi.mock("./XCard", async () => {
   const { createElement: element } = await import("react");

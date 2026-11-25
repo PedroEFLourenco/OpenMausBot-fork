@@ -5,7 +5,7 @@ import { api } from "@/state/store";
 // The Apps catalog as this page last read it. The Apps panel and a bot's apps share the one copy and the one request, so a
 // re-opened panel paints from it at once and reads again behind.
 
-export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable";
+export type ConnectorSetup = "ready" | "needs-setup";
 
 export interface CatalogPagination {
   items: number;
@@ -19,7 +19,7 @@ export interface AppCatalog {
   source: "api" | "curated";
   pagination: CatalogPagination | null;
   configured: boolean;
-  mode: "managed" | "self-hosted" | "unavailable";
+  mode: "self-hosted" | "unavailable";
   setup: ConnectorSetup | undefined;
 }
 

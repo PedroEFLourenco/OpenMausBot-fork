@@ -351,9 +351,7 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
   if (kind === "app-event") {
     const triggers = deps.appEvents() ?? refuse(503, "My Cloud's app events are not ready yet.");
     const service = triggers.service();
-    if (!service.available) refuse(409, service.reason === "self-hosted"
-      ? "This app automation stays on the computer it came from: My Cloud uses its own Composio key, so it cannot watch apps. Use a schedule or a webhook here instead."
-      : "This app automation stays on the computer it came from: connected apps are not set up on My Cloud. Set them up here, then make it again.", true);
+    if (!service.available) refuse(409, "This app automation stays on the computer it came from: My Cloud cannot watch apps. Use a schedule or a webhook here instead.", true);
     await triggers.adopt({ ...rebased(raw as unknown as AppTrigger, from, deps.dataDir), id });
     return;
   }

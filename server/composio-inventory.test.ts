@@ -13,74 +13,76 @@ let backend = 0;
 const capability = { threadId: "room", generation: "g" };
 const opaqueCalls = [{ slug: "COMPOSIO_PROXY_EXECUTE" }];
 
-function guard(cfg: AppConfig = {}) {
+function guard(cfg: AppConfig) {
   const dataDir = mkdtempSync(join(tmpdir(), "omb-inventory-"));
   directories.push(dataDir);
   const host = createTeamConnectionsHost({
     team: { id: "fixture", name: "Fixture" }, dataDir, cfg: () => cfg,
     adminOrigin: null, harnessUrl: "http://127.0.0.1:1", audienceOf: () => "room:fixture", requester: () => null,
-    mint: () => "fixture", mcpOAuth: {} as never, botMcp: () => ({}), isOwnerLive: () => true,
-    brokerUrl: () => null, composio,
+    mint: () => "fixture", mcpOAuth: {} as never, botMcp: () => ({}), isOwnerLive: () => true, composio,
   });
   host.scopes.set("app", "gmail", "person");
   return host;
 }
 
+function project(): AppConfig {
+  vi.stubEnv("OMB_COMPOSIO_API", "http://127.0.0.1:9876/api/v3.1");
+  return { composio: { apiKey: `ak_inventory_${++backend}`, userId: "fixture", sessionId: "trs_inventory" } };
+}
+
+function sessionAnswer(url: URL): Response | null {
+  if (url.pathname.endsWith("/auth_configs")) return Response.json({ items: [] });
+  if (url.pathname.endsWith("/tool_router/session/trs_inventory")) return Response.json({
+    session_id: "trs_inventory", mcp: { type: "http", url: "http://127.0.0.1:9876/mcp" },
+    config: { user_id: "fixture", multi_account: { enable: true } },
+  });
+  return null;
+}
+
 afterEach(async () => {
   await composio.serviceSlugsReadSettled();
-  composio.setManagedBrokerAccess(null);
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-describe("broker inventory completeness", () => {
+describe("inventory completeness", () => {
   it.each(["unavailable", "incomplete", "malformed"])("keeps display and bridge slugs but refuses opaque calls after an %s refresh", async (failure) => {
-    composio.setManagedBrokerAccess({ url: `https://broker.test/${++backend}`, token: "a".repeat(64) });
+    const cfg = project();
     let broken = false;
-    vi.stubGlobal("fetch", async () => {
-      if (broken && failure === "unavailable") throw new Error("synthetic inventory timeout");
-      if (broken && failure === "malformed") return Response.json({});
-      return Response.json({ services: { slack: { connected: true } }, complete: !(broken && failure === "incomplete") });
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const answer = sessionAnswer(url);
+      if (answer) return answer;
+      if (url.pathname.endsWith("/connected_accounts")) {
+        if (broken && failure === "incomplete") return Response.json({ error: "connected-account read not granted" }, { status: 403 });
+        return Response.json({ items: [{ id: "ca_slack", toolkit: { slug: "slack" }, status: "ACTIVE" }] });
+      }
+      if (url.pathname.endsWith("/toolkits")) {
+        if (broken && failure === "unavailable") throw new Error("synthetic inventory timeout");
+        if (broken && failure === "malformed") return Response.json({ items: {} });
+        return Response.json({ items: [{ slug: "slack", connected_account: { id: "ca_slack", status: "ACTIVE" } }] });
+      }
+      throw new Error(`Unexpected inventory request: ${url}`);
     });
     const context = { harnessUrl: "http://127.0.0.1:1", commsToken: "fixture", botId: "bot", threadId: "room", connectorTools: { slack: { tools: "*" as const } } };
-    const host = guard();
-    const initialBridge = await composio.mcpIntegration({}, context);
-    await expect(composio.connectedServiceSlugs({})).resolves.toEqual(["slack"]);
+    const host = guard(cfg);
+    const initialBridge = await composio.mcpIntegration(cfg, context);
+    await expect(composio.connectedServiceSlugs(cfg)).resolves.toEqual(["slack"]);
     await expect(host.callRefusal(capability, opaqueCalls)).resolves.toBeNull();
     broken = true;
     // A fresh display cache cannot prove that a person's app is absent now.
     await expect(host.callRefusal(capability, opaqueCalls)).resolves.toEqual(expect.stringMatching(/inventory could not be verified/));
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
     try {
-      await expect(composio.connectedServiceSlugs({})).resolves.toEqual(["slack"]);
-      expect(await composio.mcpIntegration({}, context)).toEqual(initialBridge);
+      await expect(composio.connectedServiceSlugs(cfg)).resolves.toEqual(["slack"]);
+      expect(await composio.mcpIntegration(cfg, context)).toEqual(initialBridge);
       await expect(host.callRefusal(capability, opaqueCalls)).resolves.toEqual(expect.stringMatching(/inventory could not be verified/));
       broken = false;
       await expect(host.callRefusal(capability, opaqueCalls)).resolves.toBeNull();
     } finally {
       now.mockRestore();
     }
-  });
-
-  it("reads a broker that sends no complete field as complete, and an explicit false as unverified", async () => {
-    composio.setManagedBrokerAccess({ url: `https://broker.test/${++backend}`, token: "a".repeat(64) });
-    let body: Record<string, unknown> = { configured: true, services: {} };
-    vi.stubGlobal("fetch", async () => Response.json(body));
-    const host = guard();
-
-    await expect(composio.connectedServicesInventory({})).resolves.toEqual({ services: {}, complete: true });
-    await expect(host.callRefusal(capability, opaqueCalls)).resolves.toBeNull();
-
-    body = { configured: true, services: {}, complete: false };
-    await expect(composio.connectedServicesInventory({})).resolves.toEqual({ services: {}, complete: false });
-    await expect(composio.verifiedConnectedServiceSlugs({})).rejects.toThrow(/inventory.*incomplete/i);
-    await expect(host.callRefusal(capability, opaqueCalls)).resolves.toEqual(expect.stringMatching(/inventory could not be verified/));
-
-    body = { configured: true, services: {}, complete: true };
-    await expect(composio.connectedServicesInventory({})).resolves.toEqual({ services: {}, complete: true });
-    await expect(host.callRefusal(capability, opaqueCalls)).resolves.toBeNull();
-    await expect(composio.connectedServiceSlugs({})).resolves.toEqual([]);
   });
 });
 
@@ -89,16 +91,12 @@ describe.each(["connected_accounts", "toolkits"])("self-hosted %s inventory", (w
     "missing account id", "invalid account id", "missing slug", "empty slug", "invalid slug",
     ...(walker === "toolkits" ? ["missing selected account", "missing selected id", "invalid selected id"] : [])])(
     "refuses opaque calls on %s and recovers on the same backend", async (failure) => {
-      const cfg: AppConfig = { composio: { apiKey: `ak_inventory_${++backend}`, userId: "fixture", sessionId: "trs_inventory" } };
-      vi.stubEnv("OMB_COMPOSIO_API", "http://127.0.0.1:9876/api/v3.1");
+      const cfg = project();
       let broken = true;
       vi.stubGlobal("fetch", async (input: string | URL | Request) => {
         const url = new URL(String(input));
-        if (url.pathname.endsWith("/auth_configs")) return Response.json({ items: [] });
-        if (url.pathname.endsWith("/tool_router/session/trs_inventory")) return Response.json({
-          session_id: "trs_inventory", mcp: { type: "http", url: "http://127.0.0.1:9876/mcp" },
-          config: { user_id: "fixture", multi_account: { enable: true } },
-        });
+        const answer = sessionAnswer(url);
+        if (answer) return answer;
         if (url.pathname.endsWith("/connected_accounts") || url.pathname.endsWith("/toolkits")) {
           if (broken && url.pathname.endsWith(`/${walker}`)) {
             const malformed: Record<string, unknown> = walker === "connected_accounts" ? {

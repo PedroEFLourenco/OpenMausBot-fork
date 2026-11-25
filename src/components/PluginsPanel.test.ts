@@ -14,7 +14,6 @@ import {
   requiresAccountAlias,
   type ConnectorStatus,
 } from "@/lib/connector-status";
-import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
 import type { Bot, InstanceInfo } from "@/state/store";
 
 // Narrow fixtures: the helper reads four fields, so the casts keep the test about the rule.
@@ -73,10 +72,6 @@ describe("connected-app status races", () => {
         hasAccounts, failed: false,
       })).toBe("Continue");
     }
-  });
-  it("does not render a dead Twitter connect action for managed installs", () => {
-    expect(managedConnectorUnavailableReason("managed", "twitter")).toMatch(/self-hosted/i);
-    expect(managedConnectorUnavailableReason("self-hosted", "twitter")).toBeNull();
   });
   it("does not let an older not_connected response erase a newer OAuth attempt", async () => {
     const generations = new Map([["gmail", 0]]);
@@ -274,13 +269,6 @@ describe("connected apps setup notice", () => {
     expect(connectorSetupNotice({ ...base, setup: "needs-setup", remoteClient: true })).toEqual({
       key: "connectors.setupNeededRemote",
       tone: "info",
-    });
-  });
-
-  it("still warns when the managed service really is unavailable", () => {
-    expect(connectorSetupNotice({ ...base, setup: "service-unavailable" })).toEqual({
-      key: "connectors.notConfigured",
-      tone: "warning",
     });
   });
 

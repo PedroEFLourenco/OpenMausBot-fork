@@ -10,11 +10,13 @@ pnpm exec vitest run server/proactive-routines.e2e.test.ts
 ```
 
 It launches the same isolated fixture as `control-omb launch`: a temporary home
-and data directory and the fake Claude CLI. It points the fixture at
-`server/testing/fake-connected-apps.ts`, a loopback stand-in for the
-connected-apps service that answers Composio's Gmail and Calendar tools from
-`server/testing/fixtures/`. The fake CLI answers the watch with a scripted JSON
-result picked by a marker in its prompt (`FAKE_CLAUDE_MARKER_REPLIES`).
+and data directory and the fake Claude CLI. `COMPOSIO_API_KEY`,
+`OMB_COMPOSIO_API` and `OMB_COMPOSIO_TOOLKITS_API` point the fixture at
+`server/testing/fake-composio-project.ts`, a loopback stand-in for the
+person's own Composio project. The test answers Composio's Gmail and Calendar
+tools from its own inbox and calendar. The fake CLI answers the watch with a
+scripted JSON result picked by a marker in its prompt
+(`FAKE_CLAUDE_MARKER_REPLIES`).
 
 Expected:
 
@@ -28,8 +30,8 @@ Expected:
 - New mail and a meeting with other people become **one** run. Its prompt
   holds the mail and the invite in records blocks, and forged markers are
   defused. It runs at `--permission-mode default`, and its system prompt has no
-  recent work. Only Gmail and Calendar reads reach the service, and none names
-  an account.
+  recent work. Only Gmail and Calendar reads reach Composio, and none names an
+  account.
 - The 10-minute reminder, the prep card and the brief rows appear in MausBot's
   chat, and the brief's notification names that chat. The brief is edited in
   place, not posted twice.
@@ -39,14 +41,14 @@ Expected:
 - A Gmail error is a failed check, never "nothing new": the routine shows
   `checkTrouble` and the brief says to reconnect Gmail.
 - A MausBot limited to some Gmail accounts names one of them in every Gmail
-  read. While the service's account list fails after the connected check, the
+  read. While Composio's account list fails after the connected check, the
   reads name the first allowed account; once it answers again, the next check
   asks it afresh and reads the allowed account that is active.
 - A routine of the person's own runs as before: at the bot's own level, as a
   line in the chat.
 - In a read-and-draft run, the fake CLI tries to send, post to another app,
   draft to a stranger, draft twice and read. Only one reply draft to the
-  thread's sender and the read reach the service. No card is shown, and the
+  thread's sender and the read reach Composio. No card is shown, and the
   refusals are in the decision log. The run mounts only `agents`, `composio`
   and OpenMausBot's answerer, and Gmail's answer reaches it as records. A later
   ordinary turn's conversation search does not find the run.
@@ -105,10 +107,13 @@ cap, busy bots, and Run now. The others:
 
 ## Looking at it in the real renderer
 
-1. Start the fixture from a script that starts the fake connected-apps service
-   and calls `launchVerificationServer` with `OMB_COMPOSIO_BROKER_URL` and
-   `OMB_COMPOSIO_BROKER_TOKEN` set to it (the launcher passes a loopback
-   `http://127.0.0.1:PORT` through). Drive it as the end-to-end test does:
+1. Start the fixture from a script that starts
+   `server/testing/fake-composio-project.ts` and calls
+   `launchVerificationServer` with `OMB_COMPOSIO_API`,
+   `OMB_COMPOSIO_TOOLKITS_API` and `COMPOSIO_API_KEY` set to it. The launcher
+   passes them through only for a loopback `http://127.0.0.1:PORT` address.
+   Connect Gmail and Calendar on the fake for the user the server names in its
+   Session. Then drive it as the end-to-end test does:
    `POST /api/presence/active`, then `POST /api/routines/<watch>/run`.
 2. Serve the renderer against it:
    `OMB_PORT=<fixture port> pnpm exec vite --port 19872 --strictPort`.

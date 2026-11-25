@@ -1,7 +1,7 @@
 // A move to the person's own Cloud carries this computer's connections, end to end: this computer's server and a Cloud
 // home (scripts/testing/cloud-send-fixture.ts), main's own functions between them (electron/cloud-connections.mjs) over
-// the private port and the owner session, OpenMausBot's connected-apps service with a fake Composio behind it, a fake
-// sign-in server for an MCP server's own account. Disposable homes; no network.
+// the private port and the owner session, the person's own Composio project (a fake one), a fake sign-in server for an
+// MCP server's own account. Disposable homes; no network.
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { collectConnections, sendConnections, type ConnectionsLocal, type ConnectionsTarget } from "../electron/cloud-connections.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 // Obvious fakes only.
@@ -20,7 +20,8 @@ const CLIENT_SECRET = `fake-client-secret-${hex(8)}`;
 const OPENROUTER_KEY = `sk-or-v1-fake${hex(16)}`;
 const ACCESS = `fake-access-${hex(8)}`, REFRESH = `fake-refresh-${hex(8)}`;
 const NEW_ACCESS = `fake-access-${hex(8)}`, NEW_REFRESH = `fake-refresh-${hex(8)}`;
-const SECRETS = [DODO_KEY, DOCS_TOKEN, CLIENT_SECRET, OPENROUTER_KEY, ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH];
+const COMPOSIO_KEY = `ak_fake_${hex(12)}`;
+const SECRETS = [DODO_KEY, DOCS_TOKEN, CLIENT_SECRET, OPENROUTER_KEY, ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH, COMPOSIO_KEY];
 const TOKEN = `ops_fake-send-${hex(12)}`;
 const LINEAR_URL = "https://mcp.linear.example.test/mcp";
 
@@ -42,7 +43,7 @@ process.stdin.on("data", (chunk) => {
   }
 });`;
 
-let broker: BrokerFake;
+let project: FakeComposioProject;
 let fx: CloudSendFixture;
 let signIns: Server;
 let tokenEndpoint = "";
@@ -50,8 +51,8 @@ let tokenEndpoint = "";
 const refreshes: Array<{ refresh: string; client: string; secret: string }> = [];
 
 beforeAll(async () => {
-  broker = await startBrokerFake();
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker });
+  project = await startFakeComposioProject(COMPOSIO_KEY);
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, env: { OMB_COMPOSIO_API: project.api } });
   signIns = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -68,7 +69,7 @@ beforeAll(async () => {
 }, hostTimeout(60_000));
 afterAll(async () => {
   await fx?.close();
-  await broker?.close();
+  await project?.close();
   await new Promise((resolve) => signIns?.close(resolve));
 });
 
@@ -76,17 +77,18 @@ const asLocal = (fixture: CloudSendFixture): ConnectionsLocal => ({ json: async 
 const asTarget = (fixture: CloudSendFixture): ConnectionsTarget => ({
   call: async (method, route, body) => { const answer = await fixture.onCloud(method, route, body); return { ...answer, ok: answer.status >= 200 && answer.status < 300 }; },
 });
-/** The Cloud home's own installation on the connected-apps service: registered as it starts, acting as its own user. */
-const cloudInstallationOf = async (others: string[]) => {
-  const find = () => broker.installationIds().filter((id) => !others.includes(id) && broker.actingUser(id) === broker.userFor(id)).at(-1);
-  await expect.poll(find, { timeout: 20_000 }).toBeTruthy();
-  return find()!;
-};
+/** Saves the project's key on one side, as the person does in Settings: the Composio user of the Session it makes. */
+async function saveKey(side: CloudSendFixture["local"], on: FakeComposioProject): Promise<string> {
+  const before = on.sessions.size;
+  expect((await side("PATCH", "/api/config", { composio: { apiKey: COMPOSIO_KEY } })).status).toBe(200);
+  expect(on.sessions.size).toBeGreaterThan(before);
+  return [...on.sessions.values()][before]!;
+}
 
 it("moves the MCP servers with their secrets and sign-ins, the keys and the connected apps once; this computer lets go of the sign-ins", async () => {
   const { local, onCloud } = fx;
-  const cloudInstallation = await cloudInstallationOf([fx.desktopInstallation!.id]);
-  const gmail = broker.account(fx.desktopInstallation!.userId, "gmail");
+  const person = await saveKey(local, project);
+  const gmail = project.connect(person, "gmail");
 
   for (const server of [
     { name: "dodo", command: "node", args: ["-e", DODO_SERVER], env: { DODO_PAYMENTS_API_KEY: DODO_KEY, DODO_PAYMENTS_ENVIRONMENT: "test_mode" } },
@@ -145,9 +147,11 @@ it("moves the MCP servers with their secrets and sign-ins, the keys and the conn
   expect((await onCloud("GET", "/api/config")).body.openrouter).toMatchObject({ configured: true });
   expect((await onCloud("GET", "/api/cloud-connections")).body.engines).toContain("openrouter");
 
-  // My Cloud acts as this computer's connected-apps user: Gmail, connected here, is connected there with no sign-in.
-  expect(broker.actingUser(cloudInstallation)).toBe(fx.desktopInstallation!.userId);
+  // My Cloud acts as this computer's Composio user: Gmail, connected here, is connected there with no sign-in.
   expect((await onCloud("GET", "/api/connectors/connected")).body.services.gmail).toMatchObject({ connected: true, accounts: [expect.objectContaining({ id: gmail })] });
+  expect(project.sessions.size, "My Cloud made a Session of its own").toBeGreaterThan(1);
+  expect(new Set(project.sessions.values())).toEqual(new Set([person]));
+  expect(project.links).toEqual([]);
 
   // A bot there that reaches for the server of this computer's is told so, in its prompt.
   const bot = (await onCloud("POST", "/api/bots", { name: "Dodo tracker" })).body.bot;
@@ -160,24 +164,28 @@ it("moves the MCP servers with their secrets and sign-ins, the keys and the conn
   const again = await sendConnections(await collectConnections(asLocal(fx)), asTarget(fx), { local: asLocal(fx) });
   expect(again.failed).toEqual([]);
   expect(refreshes).toHaveLength(1);
-  expect(broker.actingUser(cloudInstallation)).toBe(fx.desktopInstallation!.userId);
+  expect(new Set(project.sessions.values())).toEqual(new Set([person]));
 
   for (const where of [...fx.answers, fx.logs(), JSON.stringify(collected)]) for (const value of SECRETS) expect(where).not.toContain(value);
 }, hostTimeout(120_000));
 
 it("a My Cloud with connected apps of its own keeps them, and a bot there is told which of its apps to connect once", async () => {
-  const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker });
+  const own = await startFakeComposioProject(COMPOSIO_KEY);
+  const fresh = await launchCloudSendFixture({ onePasswordToken: TOKEN, env: { OMB_COMPOSIO_API: own.api } });
   try {
-    const cloudInstallation = await cloudInstallationOf([fresh.desktopInstallation!.id, fx.desktopInstallation!.id]);
-    const ownSlack = broker.account(broker.userFor(cloudInstallation), "slack");
-    broker.account(fresh.desktopInstallation!.userId, "gmail");
-    broker.account(fresh.desktopInstallation!.userId, "slack");
+    // One project, two users: this computer's and My Cloud's own, each made as its key was saved there.
+    const here = await saveKey(fresh.local, own);
+    const there = await saveKey(fresh.onCloud, own);
+    expect(there).not.toBe(here);
+    const ownSlack = own.connect(there, "slack");
+    own.connect(here, "gmail");
+    own.connect(here, "slack");
 
     const result = await sendConnections(await collectConnections(asLocal(fresh)), asTarget(fresh), { local: asLocal(fresh) });
     expect(result.failed).toEqual([]);
     expect(result.kept).toEqual([{ id: "composio", label: "Connected apps" }]);
     expect(result.missing).toEqual([{ slug: "gmail" }]);
-    expect(broker.actingUser(cloudInstallation)).toBe(broker.userFor(cloudInstallation));
+    expect(JSON.parse(readFileSync(join(fresh.root, "cloud", ".openmausbot", "config.json"), "utf8")).composio.userId, "My Cloud acts as its own user still").toBe(there);
     const connected = (await fresh.onCloud("GET", "/api/connectors/connected")).body.services;
     expect(connected.slack).toMatchObject({ connected: true, accounts: [expect.objectContaining({ id: ownSlack })] });
     expect(connected.gmail).toBeUndefined();
@@ -185,16 +193,17 @@ it("a My Cloud with connected apps of its own keeps them, and a bot there is tol
     // A bot there with Gmail assigned (as one that came from this computer has it) is told to show the person the card
     // that connects it; once it is connected there, the line goes. A bot's apps are assigned only while connected there.
     const bot = (await fresh.onCloud("POST", "/api/bots", { name: "Inbox" })).body.bot;
-    const lent = broker.account(broker.userFor(cloudInstallation), "gmail");
+    const lent = own.connect(there, "gmail");
     expect((await fresh.onCloud("PATCH", `/api/bots/${bot.id}`, { connectorTools: { gmail: { tools: "*" }, slack: { tools: "*" } } })).status).toBe(200);
-    expect((await broker.expire(lent)).status).toBe(200);
+    own.accounts.find((account) => account.id === lent)!.status = "EXPIRED";
     const told = async () => ((await fresh.onCloud("GET", `/api/bots/${bot.id}/system-prompt`)).body.sections as Array<{ id: string; text?: string }>)
       .find((section) => section.id === "to-connect")?.text ?? "";
     await expect.poll(told, { timeout: 20_000, interval: 500 })
       .toBe(" Assigned to this bot but not connected on My Cloud yet: Gmail. When a task needs one, call COMPOSIO_MANAGE_CONNECTIONS for it, which shows the person a card to connect it, and end the turn.");
-    broker.account(broker.userFor(cloudInstallation), "gmail");
+    own.connect(there, "gmail");
     await expect.poll(told, { timeout: 40_000, interval: 2_000 }).toBe("");
   } finally {
     await fresh.close();
+    await own.close();
   }
 }, hostTimeout(120_000));

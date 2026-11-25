@@ -8,27 +8,28 @@ Open **Connected apps** from the sidebar, choose a service, and complete its aut
 
 <ProductScreenshot name="docs-connected-apps" alt="The clean MausBot connected-app marketplace" caption="Search the marketplace or review every account from the Connected tab." />
 
-## Official packaged app
+## Desktop app
 
-The signed desktop app registers its own installation with MausBot's managed connected-apps service. You do **not** need to find or paste a Composio key.
+Connected apps use your own Composio project key. Until you save one, **Connected apps** shows a setup message.
 
-1. Open **Connected apps**.
-2. Search for Gmail, GitHub, Slack, Notion, or another toolkit.
-3. Select **Connect**.
-4. Finish OAuth in the browser window that opens.
-5. Return to the app and ask a bot to use the service.
+1. Open your project's [API Keys page](https://dashboard.composio.dev/~/project/settings/api-keys) in the Composio Dashboard. Sign in or create a project first if asked.
+2. Copy the project key. It begins with `ak_`.
+3. In MausBot, open **Settings → AI → Other services** and save it as the **Composio project key**.
+4. Open **Connected apps** and search for Gmail, GitHub, Slack, Notion, or another toolkit.
+5. Select **Connect** and finish OAuth in the browser window that opens.
+6. Return to the app and ask a bot to use the service.
 
-The installation identity is stored using Electron's operating-system-backed secure storage. Provider OAuth tokens remain with Composio and are not written into bot prompts or the renderer.
+The desktop app checks the key before it saves it, and stores it with Electron's operating-system-backed secure storage. Provider OAuth tokens remain with Composio and are not written into bot prompts or the renderer.
 
 ## MausBot Cloud
 
-Connected apps come with a MausBot Cloud plan. Each Cloud registers its own installation with the same managed service when it starts, so there is no key to add: open **Connected apps** on the Cloud and connect an app as above. The installation stays with that Cloud across restarts and is never copied into a backup.
+A Cloud connects apps the same way: save a Composio project key in the Cloud's **Settings → AI → Other services**. Until there is one, **Connected apps** shows the setup message.
+
+On a Team Cloud, apps that **each person connects their own** also need the team's key. Each member is then their own Composio user in the team's project. Without the key, a member's page and bot say that an admin must add the team's Composio key.
 
 ## Self-hosted or source builds
 
-The managed service is a convenience for official packaged builds. A source build can use your own Composio project and `COMPOSIO_API_KEY`; see [Self-hosted Composio](./self-hosted-composio.mdx).
-
-You can also use your own Composio project in the packaged app or on a Cloud. Open **App Settings → Connections → Self-host connected apps** and paste its project key. A saved project key takes priority over the managed service for the marketplace, connection management, and bot tools. Clear the key to return to the managed service.
+A server you run yourself uses the same project key, or `COMPOSIO_API_KEY`. See [Composio for self-hosters](./self-hosted-composio.mdx).
 
 ## Connect X (Twitter)
 
@@ -44,22 +45,20 @@ The steps below are only needed to **post** to X through Composio. Composio does
 
 1. Create an app in the X Developer Portal.
 2. Create a `twitter` auth config in your Composio project using that app's credentials.
-3. Save the project's key under **Self-host connected apps**.
+3. Save the project's key in **Settings → AI → Other services**.
 4. Return to **Connected apps** and connect **X (Twitter)**.
 
-The official managed MausBot service keeps X disabled until it owns an appropriate X OAuth app. Older MausBot tasks that refer to the connector as `x` continue to work; MausBot translates that alias to Composio's `twitter` toolkit automatically.
+Tasks that refer to the connector as `x` work too: MausBot translates that alias to Composio's `twitter` toolkit automatically.
 
 ## Apps that need your own OAuth app
 
 Some apps, such as Xero and Buffer, have no sign-in that Composio provides, so they connect only with your own OAuth app:
 
 1. In your Composio project, create an auth config for the app (**Auth Configs → Create**) with your OAuth app's client ID and secret, and keep it enabled.
-2. Save the project's key under **Self-host connected apps**.
+2. Save the project's key in **Settings → AI → Other services**.
 3. Connect the app from **Connected apps**, or let a bot ask for it in chat.
 
 MausBot finds the auth config by itself, switches on what Composio needs before it uses it ("enabled for Tool Router", which a config you made yourself can have off), and tells the bot which config it used. If you have several for one app, it uses the most recently created. A connection you made in the Composio dashboard itself is not visible to MausBot, so connect the app once from MausBot.
-
-With the managed service, these apps can't connect: it uses MausBot's own Composio project, which cannot use your OAuth app. Add your own project key as above.
 
 ## Multiple accounts
 
@@ -77,6 +76,10 @@ Phones show each bot's grants read-only in its profile under **App tools**. Edit
 
 Disconnecting an account revokes the upstream grant. It does not only hide the account in the local UI. Other accounts for the same toolkit remain connected.
 
-<Callout type="info" title="No Connect key">
-  Current official builds provision connected apps automatically. A Composio project key is only needed when you deliberately run the integration yourself.
+## App events
+
+App events (automations that start a bot when something happens in a connected app) are off: this build has no service that collects them. Use a routine that checks the app on a schedule, or a webhook, instead. Automations saved earlier stay listed, and you can pause, edit or delete them.
+
+<Callout type="info" title="Your own Composio key">
+  Connected apps always use your own Composio project key: in the desktop app, on a server you run, and on MausBot Cloud alike.
 </Callout>

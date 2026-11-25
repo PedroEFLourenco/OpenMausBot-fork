@@ -38,8 +38,8 @@ everything did, so a test can start from what such a send left on My Cloud.
 context summaries, a 610-message room and a conversation both sides added to
 pass the path check; MCP servers with their keys and header tokens, an MCP
 sign-in of its own (left here by the first pass, carried by the final one and
-let go of here), an AI key and the connected-apps
-account (a fake broker) arrive, with equal credential fingerprints; the move's
+let go of here), an AI key and the person's own Composio project (a fake one)
+arrive, with equal credential fingerprints; the move's
 session counts as someone using My Cloud; a moved conversation may use a lent
 Mac and feeds its bot's memory on My Cloud; and a move run again changes
 nothing there.
@@ -48,8 +48,8 @@ nothing there.
 check, then the move again: a routine naming this computer's folder, with a
 finished run, arrives switched off under its id, as the owner's, naming My
 Cloud's folder; a scheduled call arrives unscheduled; a webhook arrives off
-with an address and secret of its own; an app event goes only in the final
-pass, and this computer stops collecting it. Bot files arrive by path and
+with an address and secret of its own; an app event stays on this computer,
+because My Cloud cannot watch apps, and the move goes on without it. Bot files arrive by path and
 bytes, a file My Cloud has another version of is kept beside it, and nothing
 under `node_modules` goes. Memory on both sides merges with each fact once,
 daily logs and the journal included, as do what bots learned about the person

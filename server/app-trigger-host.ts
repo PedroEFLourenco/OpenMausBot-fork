@@ -1,15 +1,13 @@
-// Wires app-event automations into the server: the manager over the managed connected-apps service, the routes the
-// app and the bot tools use, and the chat receipts. index.ts builds it once and hands it what it needs.
+// Wires app-event automations into the server: the manager, the routes the app and the bot tools use, and the chat
+// receipts. index.ts builds it once and hands it what it needs. No app-event service is built in, so app events are off.
 import type { ServerResponse } from "node:http";
 
 import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
 import { accountLimit, type ConnectorScopes } from "../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
-import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
-import { brokerClient, type AppTriggerBroker, type BrokerAccess } from "./app-trigger-broker.ts";
+import { appLabel } from "./app-event-catalog.ts";
 import { AppTriggerRequestService, type AppTriggerRequestStore } from "./app-trigger-requests.ts";
-import { AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
-import { managedComposioBrokerOff } from "./composio-broker-access.ts";
+import { APP_EVENTS_OFF, AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
 import type { RosterMember } from "./peer-roster.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
@@ -27,9 +25,6 @@ type Connected = Record<string, { connected: boolean; accounts: Array<{ id: stri
 export interface AppTriggerHostDeps {
   file?: string;
   store: AppTriggerRequestStore & { bot(id: string): Bot | null | undefined };
-  /** "self-hosted" when the owner saved their own Composio key, which app events do not support. */
-  connectionMode: () => "managed" | "self-hosted" | "unavailable";
-  access: () => BrokerAccess | null;
   connectedApps: () => Promise<Connected>;
   routines: () => RoutineManager;
   webhooks: WebhookManager;
@@ -40,7 +35,6 @@ export interface AppTriggerHostDeps {
   visibleBot: (auth: RequestAuth, botId: string) => boolean;
   emit: (frame: Record<string, unknown>) => void;
   audit: (row: { threadId: string; requestId: string; botId: string; botName: string; tool: string; summary: string }) => void;
-  broker?: AppTriggerBroker;
 }
 
 export interface InternalTriggerContext {
@@ -63,17 +57,9 @@ function status(error: unknown): number {
 }
 
 export function createAppTriggerHost(deps: AppTriggerHostDeps) {
-  const broker = deps.broker ?? brokerClient(deps.access);
-  const service = () => {
-    const mode = deps.connectionMode();
-    if (mode === "self-hosted") return { available: false as const, reason: "self-hosted" as const };
-    if (managedComposioBrokerOff()) return { available: false as const, reason: "off" as const };
-    return mode === "managed" && deps.access() ? { available: true as const } : { available: false as const, reason: "unavailable" as const };
-  };
   const manager = new AppTriggerManager({
     file: deps.file,
-    broker,
-    service,
+    service: () => ({ available: false, reason: "off" }),
     connectedApps: deps.connectedApps,
     botState: deps.botState,
     accountLimit: (botId, app) => accountLimit(deps.store.bot(botId)?.connectorScopes, app),
@@ -88,22 +74,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   });
   const requests = new AppTriggerRequestService({ store: deps.store, triggers: manager, botName: (botId) => deps.store.bot(botId)?.name ?? "the bot" });
 
-  const unavailableText = (reason: "self-hosted" | "unavailable" | "off") => reason === "self-hosted"
-    ? "App events need OpenMausBot's connected apps. This server uses its own Composio key, so a bot cannot watch apps here yet: use a schedule that checks the app, or a webhook."
-    : "Connected apps are not set up here, so a bot cannot watch apps yet.";
-
-  async function catalog(bot: Bot, app?: string, search?: string): Promise<AppEventCatalog> {
-    const current = service();
-    if (!current.available) return { apps: [], notConnected: [], unavailable: unavailableText(current.reason) };
-    const connected = await deps.connectedApps();
-    const result = await appEventCatalog({ broker, connected, bot, app, search });
-    const wanted = app?.trim().toLowerCase();
-    if (wanted && !result.apps.length && connected[wanted]?.connected) {
-      if (!botMayWatchApp(bot, wanted)) return { ...result, unavailable: `${bot.name} has not been given access to ${appLabel(wanted)}. Ask the person to allow it under the bot's Access settings.` };
-      if (accountLimit(bot.connectorScopes, wanted)) return { ...result, unavailable: `None of the ${appLabel(wanted)} accounts ${bot.name} may use is connected and working. Ask the person to reconnect one, or to allow another under the bot's Access settings.` };
-    }
-    return result;
-  }
+  const catalog = (): AppEventCatalog => ({ apps: [], notConnected: [], unavailable: APP_EVENTS_OFF });
 
   /** The person's side: /api/app-triggers. Reads follow what this viewer may see; changes need the owner. */
   const routes: RouteHandler = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext) => {
@@ -118,7 +89,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       if (path === "/api/app-triggers/events" && method === "GET") {
         const bot = deps.store.bot(url.searchParams.get("botId") ?? "");
         if (!bot) return json(res, 404, { error: "no such bot" });
-        return json(res, 200, await catalog(bot));
+        return json(res, 200, catalog());
       }
       if (path === "/api/app-triggers/sync" && method === "POST") {
         await manager.reconcile();
@@ -177,7 +148,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     if (path === "/api/internal/trigger-events") {
       if (context.guestDriven) return json(res, 403, { error: GUEST_REFUSAL });
       try {
-        return json(res, 200, await catalog(context.from, url.searchParams.get("app") ?? undefined, url.searchParams.get("search") ?? undefined));
+        return json(res, 200, catalog());
       } catch (error) {
         return json(res, 200, { error: `The events could not be listed: ${error instanceof Error ? error.message : String(error)}` });
       }
@@ -238,7 +209,5 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     },
     start: () => manager.start(),
     stop: () => manager.stop(),
-    /** Access to the service changed (the desktop handed its token over, or a Cloud registered). */
-    wake: () => manager.wake(),
   };
 }

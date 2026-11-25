@@ -10,7 +10,7 @@ vi.mock("./state/store", async (original) => ({
   StoreProvider: ({ children }: { children: ReactNode }) => children,
   useStore: () => ({ state: { ...initialState, connected: true, hydrated: true }, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }),
 }));
-vi.mock("./lib/analytics", () => ({ initAnalytics: () => {}, track: () => {}, emailGateDone: () => true }));
+vi.mock("./lib/email-gate", () => ({ emailGateDone: () => true }));
 const { default: App } = await import("./App");
 
 afterEach(() => { vi.unstubAllGlobals(); });

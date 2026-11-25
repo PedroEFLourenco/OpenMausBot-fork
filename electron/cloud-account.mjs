@@ -7,15 +7,12 @@ import nativeText from "./native-text.cjs";
 
 const { englishText } = nativeText;
 
-export const CLOUD_ORIGIN = "https://cloud.openmausbot.com";
-/** The staging Admin (Dodo test mode, real test Clouds): a fixed address, on only with OMB_CLOUD_STAGING=1. */
-export const STAGING_CLOUD_ORIGIN = "https://omb-cloud-staging.fly.dev";
-/** Which Admin this app signs in to, and the files that depend on it (the sign-in, saved servers with the Cloud's
- * entry, Files' state, the Cloud's chosen name): staging never reads or writes production's. */
+/** The files that depend on the Cloud sign-in (the sign-in, saved servers with the Cloud's entry, Files' state, the
+ * Cloud's chosen name): OMB_CLOUD_STAGING=1 keeps a separate set that never reads or writes the default one. */
 export function cloudTarget(env = process.env) {
   return env?.OMB_CLOUD_STAGING === "1"
-    ? { origin: STAGING_CLOUD_ORIGIN, staging: true, file: "cloud-account-staging.bin", saved: "cloud-accounts-staging.bin", places: "account-places-staging.json", environments: "environments-staging.json", sync: "cloud-sync-staging", look: "cloud-home-look-staging.json" }
-    : { origin: CLOUD_ORIGIN, staging: false, file: "cloud-account.bin", saved: "cloud-accounts.bin", places: "account-places.json", environments: "environments.json", sync: "cloud-sync", look: "cloud-home-look.json" };
+    ? { file: "cloud-account-staging.bin", saved: "cloud-accounts-staging.bin", places: "account-places-staging.json", environments: "environments-staging.json", sync: "cloud-sync-staging", look: "cloud-home-look-staging.json" }
+    : { file: "cloud-account.bin", saved: "cloud-accounts.bin", places: "account-places.json", environments: "environments.json", sync: "cloud-sync", look: "cloud-home-look.json" };
 }
 const TOKEN = /^omc_[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/;
@@ -59,20 +56,20 @@ export function cancelSurvey(input) {
 export const ADD_BLOCKS = Object.freeze(["cap", "checkout_open", "rate", "signups_closed"]);
 const ADD_INTERVALS = Object.freeze(["month", "year"]);
 const CHECKOUT_ORIGIN = "https://checkout.dodopayments.com", TEST_CHECKOUT_ORIGIN = "https://test.checkout.dodopayments.com";
-/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. Staging's
- * Admin sells in Dodo's test mode, so its checkouts are only Dodo's test page. */
-export function checkoutDestination(value, { fixture = false, staging = false } = {}) {
+/** Only Dodo's own HTTPS checkout origin, with no credentials and no fragment; anything else is never opened. */
+export function checkoutDestination(value, { fixture = false } = {}) {
   if (typeof value !== "string" || value.length > 2048) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
-  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : staging ? [TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
+  const allowed = fixture ? [CHECKOUT_ORIGIN, TEST_CHECKOUT_ORIGIN] : [CHECKOUT_ORIGIN];
   if (!allowed.includes(url.origin) || url.username || url.password || url.hash || value.includes("#")) return null;
   return url.href;
 }
-// Never accept an address from the renderer.
-export function cloudOrigin(value = CLOUD_ORIGIN, fixture = false) {
+// Never accept an address from the renderer. This build knows no MausBot Cloud address: only a test's loopback fixture passes.
+export function cloudOrigin(value, fixture = false) {
+  if (typeof value !== "string") throw new Error("This app has no MausBot Cloud address.");
   const url = new URL(value);
-  if (value !== url.origin || (![CLOUD_ORIGIN, STAGING_CLOUD_ORIGIN].includes(value) && !(fixture && url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname)))) {
+  if (value !== url.origin || !(fixture && url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))) {
     throw new Error("Invalid MausBot Cloud address.");
   }
   return value;
@@ -97,10 +94,9 @@ function addOffer(result) {
 }
 
 export function createCloudAccountClient({ store, openBrowser, platform, deviceName, appVersion,
-  origin = CLOUD_ORIGIN, fixture = false, fetch: fetcher = globalThis.fetch, now = Date.now, onState = () => {},
+  origin, fixture = false, fetch: fetcher = globalThis.fetch, now = Date.now, onState = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, warn = message => console.warn(message), awaitingWake = () => false, t = englishText.t, readWaitMs = READ_WAIT_MS }) {
   origin = cloudOrigin(origin, fixture);
-  const staging = origin === STAGING_CLOUD_ORIGIN;
   let grant = null, issued = null, cleanup = null, pending = null, cleanupNeeded = false;
   /** `resetUsed`: the person cleared a saved sign-in this computer couldn't use (resetSaved); from then on this run, a new sign-in
    * that can't be saved is kept in memory only (`unsaved`). `stuckSince`: the first failed read of the saved one. */
@@ -131,7 +127,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
   const withCheckout = current => {
     const open = checkout(), add = buying(), shown = waking && current.status === "connected" ? { ...current, waking: true } : current;
     const next = { ...shown, ...(open ? { checkout: open } : {}), ...(add ? { adding: add } : {}), ...(unsaved && grant ? { unsaved: true } : {}) };
-    return staging ? { ...next, staging: true } : next;
+    return next;
   };
   const state = () => {
     if (value.status === "connected") {
@@ -443,7 +439,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     let destination;
     try {
       const result = await request("checkout", { method: "POST", body: { plan, source }, token: signedIn.token });
-      destination = checkoutDestination(result?.url, { fixture, staging });
+      destination = checkoutDestination(result?.url, { fixture });
       if (result?.cloudContractVersion !== 1 || !destination) return { outcome: "failed", state: state() };
     } catch (error) {
       if (!error?.opaque && error?.status === 409) return { outcome: "conflict", state: await refresh() };
@@ -733,7 +729,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
         const blocked = !error?.opaque && ADD_BLOCKS.includes(error?.blocked) ? error.blocked : null;
         if (blocked === "checkout_open") {
           // Another Cloud's checkout is still open: its page is kept here, as one this app opened, to reopen or copy.
-          const open = checkoutDestination(error.checkoutUrl, { fixture, staging });
+          const open = checkoutDestination(error.checkoutUrl, { fixture });
           const listed = otherOwnClouds(value.clouds).find(cloud => cloud.status === "checkout") ?? null;
           if (open && grant === signedIn) {
             adding = { cloudId: listed?.id ?? null, name: listed?.name ?? cleanName, color: listed ? listed.color : color, tier: listed?.tier ?? tier, startedAt: now(), url: open };
@@ -747,7 +743,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
         if ([404, 405, 501].includes(error?.status)) return { outcome: "unsupported" };
         return { outcome: "failed" };
       }
-      const destination = checkoutDestination(result?.checkoutUrl, { fixture, staging });
+      const destination = checkoutDestination(result?.checkoutUrl, { fixture });
       if ((result?.cloudContractVersion !== undefined && result.cloudContractVersion !== 1) || typeof result?.cloudId !== "string" || !CLOUD_ID.test(result.cloudId) || !destination) return { outcome: "failed" };
       if (grant !== signedIn) return { outcome: "failed" };
       await openBrowser(destination);

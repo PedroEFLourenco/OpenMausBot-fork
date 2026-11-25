@@ -79,11 +79,10 @@ describe("the host's guard rails", () => {
       bus: { subscribe: (listener) => { listeners.push(listener); return () => {}; } }, store: { onChange: () => () => {}, botByThread: () => { throw new Error("store"); } } });
     expect(() => listeners[0]!({ eventId: "e", provider: "codex", threadId: "th_1", createdAt: "", turnId: "tu_1", type: "turn.started" } as RuntimeEvent)).not.toThrow();
     expect(host.health()).toBeNull();
-    expect(host.lines({ threadIds: [], botIds: [] })).toEqual(PERF_UNAVAILABLE);
     expect(host.text()).toBe(PERF_UNAVAILABLE.join("\n"));
     expect(host.health()).toBeNull();
     expect(lines).toEqual(["[perf] the performance recorder failed (event): Error", "[perf] the performance recorder failed (health): RangeError",
-      "[perf] the performance recorder failed (lines): RangeError", "[perf] the performance recorder failed (text): RangeError"]);
+      "[perf] the performance recorder failed (text): RangeError"]);
   });
 
   it("a sampler that throws leaves out the health read where it runs, and is a clean no-op on Windows", () => {

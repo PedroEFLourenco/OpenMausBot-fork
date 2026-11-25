@@ -221,7 +221,7 @@ function capLine(cap: BotCapReport): string {
     + (last ? `; latest: bot ${last.botId} ${last.usedMB} MB (${last.measured}) of ${last.capMB} MB, ${last.engines} engines, room ${last.room}, ${last.action}` : "");
 }
 
-/** The plain line for people: a @devs report and the desktop's diagnostics. */
+/** The plain line for people: the desktop's diagnostics. */
 export function botFootprintLines(report: BotFootprintReport): string[] {
   if (report.at === null) return ["Per bot: not sampled yet"];
   const threads = (count: number | null) => (count === null ? "" : `, ${count} threads`);

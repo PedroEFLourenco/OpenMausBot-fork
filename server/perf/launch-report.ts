@@ -1,4 +1,4 @@
-// The launch record as people read it (plain lines in the desktop's diagnostics and a @devs report) and as the health
+// The launch record as people read it (plain lines in the desktop's diagnostics) and as the health
 // read carries it (a few numbers). Built only from a LaunchRecord's checked fields.
 import { LAUNCH_HOSTS, LAUNCH_MARKS, LAUNCH_PHASES, launchPhaseMs, type LaunchPhase, type LaunchPhaseStats, type LaunchRecord, type LaunchStats } from "./launch-timings.ts";
 import { exactQuantile } from "./phases.ts";

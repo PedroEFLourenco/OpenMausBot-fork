@@ -51,6 +51,28 @@ describe("the fixture's Netlify stand-in", () => {
   });
 });
 
+describe("the fixture's Composio project", () => {
+  const CATALOG = "http://127.0.0.1:4500/api/v3";
+
+  it("passes a loopback stand-in, its catalog and the key through together", () => {
+    expect(childEnv({ OMB_COMPOSIO_API: " http://127.0.0.1:4500/api/v3.1 ", OMB_COMPOSIO_TOOLKITS_API: ` ${CATALOG} `, COMPOSIO_API_KEY: "ak_fixture" }))
+      .toMatchObject({ OMB_COMPOSIO_API: "http://127.0.0.1:4500/api/v3.1", OMB_COMPOSIO_TOOLKITS_API: CATALOG, COMPOSIO_API_KEY: "ak_fixture" });
+  });
+
+  it("passes none of them for any other address, or without the catalog", () => {
+    const names = ["OMB_COMPOSIO_API", "OMB_COMPOSIO_TOOLKITS_API", "COMPOSIO_API_KEY"];
+    for (const url of ["https://backend.composio.dev/api/v3.1", "http://localhost:4500/api/v3.1", "http://127.0.0.1:4500", "http://127.0.0.1:4500/api/v3.1@evil.test", "http://192.0.2.1:4500/api/v3.1", ""]) {
+      const env = childEnv({ OMB_COMPOSIO_API: url, OMB_COMPOSIO_TOOLKITS_API: CATALOG, COMPOSIO_API_KEY: "ak_real" });
+      for (const name of names) expect(env, `${url} ${name}`).not.toHaveProperty(name);
+    }
+    for (const catalog of ["https://backend.composio.dev/api/v3", ""]) {
+      const env = childEnv({ OMB_COMPOSIO_API: "http://127.0.0.1:4500/api/v3.1", OMB_COMPOSIO_TOOLKITS_API: catalog, COMPOSIO_API_KEY: "ak_real" });
+      for (const name of names) expect(env, `${catalog} ${name}`).not.toHaveProperty(name);
+    }
+    expect(childEnv({ COMPOSIO_API_KEY: "ak_real" })).not.toHaveProperty("COMPOSIO_API_KEY");
+  });
+});
+
 describe("the fixture's Live call environment", () => {
   it("passes a loopback fake GPT-Live and its key through", () => {
     expect(childEnv({ OMB_OPENAI_LIVE_URL: " http://127.0.0.1:4100 ", OMB_OPENAI_LIVE_KEY: "sk-fake" }))
@@ -74,7 +96,7 @@ describe("the fixture's included app hosting relay", () => {
   it("passes a loopback stand-in and its token through together, and neither for any other address", () => {
     expect(childEnv({ OMB_CLOUD_HOSTING_URL: " http://127.0.0.1:4400/api/cloud/services/hosting/v1 ", OMB_CLOUD_HOSTING_TOKEN: "omb_host_fixture" }))
       .toMatchObject({ OMB_CLOUD_HOSTING_URL: "http://127.0.0.1:4400/api/cloud/services/hosting/v1", OMB_CLOUD_HOSTING_TOKEN: "omb_host_fixture" });
-    for (const url of ["https://cloud.openmausbot.com/api/cloud/services/hosting/v1", "http://localhost:4400/api/cloud/services/hosting/v1", "http://192.0.2.1:4400", "http://127.0.0.1:4400/../x?y", ""]) {
+    for (const url of ["https://cloud.example.test/api/cloud/services/hosting/v1", "http://localhost:4400/api/cloud/services/hosting/v1", "http://192.0.2.1:4400", "http://127.0.0.1:4400/../x?y", ""]) {
       const env = childEnv({ OMB_CLOUD_HOSTING_URL: url, OMB_CLOUD_HOSTING_TOKEN: "omb_host_real" });
       expect(env, url).not.toHaveProperty("OMB_CLOUD_HOSTING_URL");
       expect(env, url).not.toHaveProperty("OMB_CLOUD_HOSTING_TOKEN");
@@ -87,23 +109,12 @@ describe("the fixture's X research relay", () => {
   it("passes a loopback relay stub and its token through, the token only with the stub", () => {
     expect(childEnv({ OMB_CLOUD_X_URL: " http://127.0.0.1:4200/api/cloud/services/x ", OMB_CLOUD_X_TOKEN: "omb_x_fixture" }))
       .toMatchObject({ OMB_CLOUD_X_URL: "http://127.0.0.1:4200/api/cloud/services/x", OMB_CLOUD_X_TOKEN: "omb_x_fixture" });
-    for (const url of ["https://cloud.openmausbot.com/api/cloud/services/x", "http://localhost:4200/api/cloud/services/x", "http://192.0.2.1:4200", "http://127.0.0.1:4200/../x?y", ""]) {
+    for (const url of ["https://cloud.example.test/api/cloud/services/x", "http://localhost:4200/api/cloud/services/x", "http://192.0.2.1:4200", "http://127.0.0.1:4200/../x?y", ""]) {
       const env = childEnv({ OMB_CLOUD_X_URL: url, OMB_CLOUD_X_TOKEN: "omb_x_real" });
       expect(env, url).not.toHaveProperty("OMB_CLOUD_X_URL");
       expect(env, url).not.toHaveProperty("OMB_CLOUD_X_TOKEN");
     }
     expect(childEnv({ OMB_TREG_URL: " http://127.0.0.1:4300 " })).toMatchObject({ OMB_TREG_URL: "http://127.0.0.1:4300" });
     for (const url of ["https://treg.to", "http://localhost:4300", "http://127.0.0.1:4300/x", ""]) expect(childEnv({ OMB_TREG_URL: url }), url).not.toHaveProperty("OMB_TREG_URL");
-  });
-});
-
-describe("the fixture's @devs reports", () => {
-  it("go to a loopback fake endpoint, else to a closed port: never to the MausBot team", () => {
-    const closed = "http://127.0.0.1:9/api/bug-reports";
-    expect(childEnv({ OMB_BUG_REPORT_URL: " http://127.0.0.1:4400/api/bug-reports " }).OMB_BUG_REPORT_URL).toBe("http://127.0.0.1:4400/api/bug-reports");
-    for (const url of ["https://cloud.openmausbot.com/api/bug-reports", "http://localhost:4400/api/bug-reports", "http://192.0.2.1:4400/x", "http://127.0.0.1:4400/../x?y", ""]) {
-      expect(childEnv({ OMB_BUG_REPORT_URL: url }).OMB_BUG_REPORT_URL, url).toBe(closed);
-    }
-    expect(childEnv({}).OMB_BUG_REPORT_URL).toBe(closed);
   });
 });

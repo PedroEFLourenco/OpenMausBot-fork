@@ -13,7 +13,6 @@ function harness() {
   folders.push(dir);
   let binds = 0;
   const broker: AppTriggerBroker = {
-    triggerTypes: async () => ({}),
     triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
     create: async () => { binds++; return { triggerId: "copy" }; },
     setEnabled: async () => {}, remove: async () => {},

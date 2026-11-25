@@ -78,7 +78,7 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
 - **Connected apps.** The team's connections (Composio, MCP sign-ins, an AI key an Admin saved) belong to the
   Team Cloud and serve every member's turn through the broker. An Admin can instead make an app or an MCP server *each
   person's own* (below): then every member connects their own, and only their own chats use it. A person's
-  connections from elsewhere have no way in: a share code, a moved MCP sign-in or a mailbox is refused with
+  connections from elsewhere have no way in: moved connected apps, a moved MCP sign-in or a mailbox is refused with
   *"Personal connections never enter Acme. Ask an admin to connect it for Acme."* A login from a sign-in card is saved by
   an Admin only, for the whole team. A secret (an API key, a token) a person types into a bot's card in their own private
   chat is theirs: that bot uses it only in their own chats with it (and their routines there), never in another
@@ -274,7 +274,7 @@ this server shares with every bot. It exists only on a Team Cloud.
   - **The background check.** A team server nothing used or checked for a day is tested once, as Test does it, at most
     one about every hour (jittered, the first a quarter hour after start). It never runs while the machine has agreed
     to sleep, starts no request to it, and a check the machine slept through is dropped. Apps aren't checked in the
-    background: the read itself asks the connected-apps service for each account's status.
+    background: the read itself asks Composio for each account's status.
   - **Each person's own.** A connection each person connects has no `health` or `lastUsedAt` of its own; instead
     `people.states` is `{ apps: { <slug>: { <address>: state } }, mcp: { <name>: { <address>: state } } }`, with
     `state` `connected` | `needs-sign-in` | `not-connected`, for every member the Admin paired here and only for those
@@ -325,12 +325,12 @@ their team page in MausBot Cloud (the Admin's Cloud page calls the routes below 
   other member and no admin sees it), where their own connections work. What that chat hands back to the place they
   asked in is only where the result is ("Done. The result is in Clerk's chat with Ada."), never the result: a private chat
   never reaches a room or the team (server/host/room-access.ts).
-- **Apps.** A member's own apps are their own installation on the connected-apps service (their own Composio user),
-  registered the first time they press Connect. While the team has its own Composio project key they are instead the
-  member's own Composio user in the team's project, and nothing of theirs goes to the service
-  ([composio.md](composio.md), "Keeping traffic off the managed service"); who gets them is the same. Their turn gets a second bridge, `own_apps`, beside the team's
+- **Apps.** A member's own apps need the team's own Composio project key. With it, the member is their own Composio
+  user in the team's project, made the first time they press Connect
+  ([composio.md](composio.md#team-cloud-per-person-apps)). With no key, a member's own apps can't be connected: their
+  page and their bot say an admin must add the team's key. Their turn gets a second bridge, `own_apps`, beside the team's
   `composio`; the relay checks every frame again: the team's bridge refuses a `person` app (and code that calls apps
-  while the team's own installation still holds one), a member's bridge refuses a team app and anything outside their
+  while the team's own Composio user still holds one), a member's bridge refuses a team app and anything outside their
   own turn. A connection card for a `person` app is never shown: the bot gets one plain line to say, *"Connect your
   Gmail here: <their page>"* (a User's team home; the Owner's and an Admin's own connections are on the team's Apps
   page); in work that acts for nobody, that the person can ask themselves, or an admin can connect it for the whole
@@ -343,14 +343,14 @@ their team page in MausBot Cloud (the Admin's Cloud page calls the routes below 
   used, else `Authorization: Bearer`) or their own sign-in; one not mounted is named to the bot with why and the fix. Both are pinned to the server's address: re-pointed, they aren't sent.
   Removing the server forgets every member's key and sign-in for it.
 - **Storage.** `team-connection-scopes.json` (no secret, carried by backups) and `people-connections/` (0700; each
-  member's installation token, keys and sign-ins, 0600; with the team's own key, `project-apps.json`: each member's
+  member's keys and sign-ins, 0600; with the team's own key, `project-apps.json`: each member's
   Composio user and Session ids and a short hash of the key, never the key), which no backup carries and no bot box binds. Nothing a route
   answers carries a key, a token or more of an address than its host.
 
 | Route | Who | |
 |---|---|---|
 | `PUT /api/team/connection-scopes { kind: "app" \| "mcp", id, scope: "team" \| "person" }` | admin | `{ scopes: { apps, mcp } }`; recorded in admin activity |
-| `GET /api/team/my-connections` | the member | `{ team, link, email, apps: [{ slug, name, connected, accounts, reconnect? }], mcp: [{ name, host, connected, how, offers }], ownApps? }`; `reconnect: true` on an app they connected before the team changed its Composio key, to connect again; `ownApps: "needs-key"` when the connected-apps service is off and the team has no key |
+| `GET /api/team/my-connections` | the member | `{ team, link, email, apps: [{ slug, name, connected, accounts, reconnect? }], mcp: [{ name, host, connected, how, offers }], ownApps? }`; `reconnect: true` on an app they connected before the team changed its Composio key, to connect again; `ownApps: "needs-key"` when the team has no Composio key |
 | `POST /api/team/my-connections/apps/:slug/connect` | the member | `{ url }`, the app's own sign-in (a new tab); 409 `own_apps_need_key` when an admin must add the team's key first |
 | `DELETE /api/team/my-connections/apps/:slug` | the member | |
 | `POST /api/team/my-connections/mcp/:name/sign-in` | the member | `{ auth }`; it comes back to this server's `/mcp-oauth/callback` |
@@ -1113,12 +1113,9 @@ opens the team's page on the Cloud site (`/cloud/team/<id>`), not a chat. Nothin
   (the team's), whichever chat wrote them; a routine is its place's (above, "Routines"). The Owner's whole-machine
   export leaves every member's private chats out (above), the Owner's own too: an export is the team's, never anyone's
   alone.
-- **Own apps after the team changes its Composio key.** Saving, removing or replacing the team's key leaves every
-  member's own apps to be connected again. What they connected before stays where it was made (the connected-apps
-  service, or the earlier project) and is not erased from here.
-- **A member who leaves a team on the connected-apps service.** Their installation's token is forgotten here, but the
-  installation and its connections are not erased at the service. With the team's own key their connections are
-  removed from the project.
+- **Own apps after the team changes its Composio key.** Replacing the team's key leaves every member's own apps to be
+  connected again; removing it leaves them unable to connect any. What they connected before stays in the earlier
+  project and is not erased from here.
 
 ## The desktop app and a team it was invited to
 

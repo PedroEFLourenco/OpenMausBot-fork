@@ -7,8 +7,6 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface ConnectorListingDeps {
   cfg(): AppConfig;
   composio: Pick<typeof Composio, "listToolkits" | "configured" | "connectionMode" | "connectorSetup" | "connectorAvailability" | "sharedConnectedInventory">;
-  /** The desktop app or a Cloud home: a host the managed service comes with. */
-  managedHost: boolean;
 }
 
 export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteHandler {
@@ -21,7 +19,7 @@ export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteH
       return json(res, 200, {
         configured: composio.configured(cfg),
         mode: composio.connectionMode(cfg),
-        setup: composio.connectorSetup(cfg, deps.managedHost),
+        setup: composio.connectorSetup(cfg),
         source,
         cards,
         ...(pagination ? { pagination } : {}),

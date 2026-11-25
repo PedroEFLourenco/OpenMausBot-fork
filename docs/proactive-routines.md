@@ -152,10 +152,10 @@ there is no brief at all. Its row says
   prepared, from `value.json`), and only what was. A watch run still sorting
   the night's mail gets 20 minutes first, and a sleeping Cloud is woken at 7:50
   for it (`nextWakeAt`). The very first morning push says it is the first brief.
-- An install that can't reach connected apps gets no watch, and so no brief,
-  until it can. It checks once a minute, since a Cloud's access arrives after
-  start. A scripted test install without the fake connected-apps service
-  behaves as before.
+- An install with no Composio project key gets no watch, and so no brief,
+  until it has one. It checks once a minute, since the key can be saved after
+  start. A scripted test install without the fake Composio project gets no
+  watch either.
 - Routines carry `checks`, `access` and `deliver` through Cloud moves and team
   backups. The watch moves to My Cloud with MausBot. A move carries MausBot
   when it has a routine the person set up, paused or changed, even if nobody

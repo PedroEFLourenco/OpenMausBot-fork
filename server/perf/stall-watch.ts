@@ -1,7 +1,7 @@
 // The stall watch: when the server's main thread has not run for STALL_RECORD_MS, a thread of its own records where it is
 // and what the machine looks like, while it is still stuck (stall-watch.worker.ts). A Cloud home that stops answering is
 // restarted, and its log keeps only its last lines, so each record is written to the data folder (STALL_FILE) at once and
-// read back here: the next start logs the last ones, and a @devs report shows them. The main thread's part is a heartbeat
+// read back here: the next start logs the last ones, and the diagnostics show them. The main thread's part is a heartbeat
 // twice a second, a store of the time in shared memory.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

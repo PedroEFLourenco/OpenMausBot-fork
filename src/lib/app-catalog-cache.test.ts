@@ -7,7 +7,7 @@ vi.mock("@/state/store", () => ({
     fixture.requests += 1;
     if (fixture.hold) await new Promise<void>((resolve) => fixture.answers.push(resolve));
     if (fixture.fail) throw new Error("down");
-    return { cards: [{ slug: "gmail", label: fixture.label, blurb: "mail", logo: null, domain: null }], source: "api", configured: true, mode: "managed", setup: "ready", pagination: { items: 1, stalled: false } };
+    return { cards: [{ slug: "gmail", label: fixture.label, blurb: "mail", logo: null, domain: null }], source: "api", configured: true, mode: "self-hosted", setup: "ready", pagination: { items: 1, stalled: false } };
   }),
 }));
 
@@ -31,7 +31,7 @@ describe("the Apps catalog this page holds", () => {
     expect(cache.appCatalogMemory()).toBeNull();
     fixture.answers.shift()!();
     const [catalog, cards] = await Promise.all(readers) as [Awaited<ReturnType<typeof cache.loadAppCatalog>>, Map<string, unknown>, Map<string, unknown>];
-    expect(catalog).toMatchObject({ source: "api", configured: true, mode: "managed", setup: "ready", pagination: { items: 1 } });
+    expect(catalog).toMatchObject({ source: "api", configured: true, mode: "self-hosted", setup: "ready", pagination: { items: 1 } });
     expect(cards.get("gmail")).toBe(catalog.cards[0]);
 
     fixture.hold = false;

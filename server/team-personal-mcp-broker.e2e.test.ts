@@ -53,7 +53,6 @@ describe.skipIf(process.platform === "win32")("a member's own MCP server and the
         return [name, { type: "http", url: server.url, headers: server.headers } as McpServerSpec];
       })),
       isOwnerLive: () => true,
-      brokerUrl: () => null,
       composio: { configured: () => false, mcpIntegration: async () => null, connectedServices: async () => ({}), connectedServiceSlugs: async () => [], authorizeService: async () => { throw new Error("unused"); }, removeService: async () => {} } as never,
     });
     // Ada connects the wedding server with her own key; the gateway server stays the team's.

@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EngineLimitsReport } from "../../shared/limit-reset.ts";
 import { createCloudHealth } from "../cloud-health.ts";
 import type { RuntimeEvent } from "../contracts.ts";
-import { buildDevsReport } from "../devs-report.ts";
 import type { StoreChange } from "../store.ts";
 import { createDiskUsage } from "./disk-usage.ts";
 import { createPerfHost, PERF_FILE } from "./perf-host.ts";
@@ -96,26 +95,18 @@ async function seeded() {
 const leaks = (text: string) => SECRETS.filter((secret) => text.toLowerCase().includes(secret.toLowerCase()));
 
 describe("performance diagnostics carry no content", () => {
-  it("the health read's perf field, the @devs diagnostics, the copied text, the log lines and the saved file hold none of the seeded secrets", async () => {
+  it("the health read's perf field, the copied text, the log lines and the saved file hold none of the seeded secrets", async () => {
     const { perf, logged, dir } = await seeded();
     perf.timings.flush();
     const health = JSON.stringify(perf.health());
-    const lines = perf.lines({ threadIds: ["thread_ok"], botIds: ["bot_ok"] });
-    const report = buildDevsReport({
-      installId: "inst_1", appVersion: "0.1.160", platform: "linux x64", os: "linux 6 x64", runsOn: "My Cloud", node: "v24", uptimeSeconds: 60, now: START,
-      threadId: "thread_ok", messageId: "m_1", where: "a chat", message: "@devs it is slow", words: "it is slow", bots: [], noSummary: "none", problems: [], log: [],
-      performance: lines,
-    }, []);
     const text = perf.text();
     const saved = readFileSync(join(dir, PERF_FILE), "utf8");
     expect(logged.length).toBeGreaterThan(0);
     expect(health).toContain('"turns":4');
     expect(perf.timings.recent().find((turn) => turn.turnId === "turn_poisoned")).toMatchObject({ engine: null, limit: "engine" });
     expect(Object.keys(perf.timings.day().limits).sort()).toEqual(["claudeAgent:engine", "unknown:credits", "unknown:engine"]);
-    expect(report.diagnostics).toContain("## Performance");
-    expect(report.diagnostics).toContain("thread_ok");
     expect(text).toContain("mcp ");
-    for (const [where, body] of Object.entries({ health, diagnostics: report.diagnostics, text, log: logged.join("\n"), saved })) {
+    for (const [where, body] of Object.entries({ health, text, log: logged.join("\n"), saved })) {
       expect(leaks(body), where).toEqual([]);
     }
   });

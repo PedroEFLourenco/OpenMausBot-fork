@@ -1,6 +1,6 @@
-// App-event automations: the store (DATA_DIR/app-triggers.json), their copies on the connected-apps service kept in
-// step without the person (reconciliation), and the long-poll that turns each queued event into a routine run. One
-// path on desktop, headless and Cloud: Composio posts to the service, this server collects from it.
+// App-event automations: the store (DATA_DIR/app-triggers.json), their copies on an app-event service kept in step
+// without the person (reconciliation), and the long-poll that turns each queued event into a routine run. Without a
+// service the automations stay as they are here and nothing is sent anywhere.
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +26,7 @@ import { DATA_DIR } from "./config.ts";
 import type { RoutineRunOn } from "./routines.ts";
 
 export const DEFAULT_MAX_PENDING_RUNS = 3;
+export const APP_EVENTS_OFF = "App events are off on this server, so a bot cannot watch apps: use a schedule that checks the app, or a webhook.";
 const MAX_ATTEMPTS = 2_000;
 const MAX_DELETED = 50;
 const RESTORE_WINDOW_MS = 7 * 24 * 60 * 60_000;
@@ -54,7 +55,8 @@ type Frame = { kind: "app-trigger"; botId: string; trigger: AppTrigger } | { kin
 export interface AppTriggerManagerOptions {
   file?: string;
   now?: () => number;
-  broker: AppTriggerBroker;
+  /** The app-event service; `service` keeps every call away while there is none. */
+  broker?: AppTriggerBroker;
   /** Whether app events can work here at all, and why not. Checked on every loop, since access arrives late. */
   service: () => { available: true } | { available: false; reason: "self-hosted" | "unavailable" | "off" };
   connectedApps: () => Promise<ConnectedApps>;
@@ -274,7 +276,7 @@ export class AppTriggerManager {
     if (prompt.length > PROMPT_MAX) throw new AppTriggerError(`Instructions can be at most ${PROMPT_MAX} characters.`);
     if (this.options.botState(input.botId) === "missing") throw new AppTriggerError("That bot no longer exists.", 404);
     const app = input.app.trim().toLowerCase();
-    const type = await this.remote(() => this.options.broker.triggerType(input.event.trim()));
+    const type = await this.remote(() => this.backend().triggerType(input.event.trim()));
     if (!type) throw new AppTriggerError(`${input.event} is not an event OpenMausBot can watch. Call trigger_info action=events to see the events this app offers.`, 404);
     if (type.toolkit !== app) throw new AppTriggerError(`${type.slug} is a ${appLabel(type.toolkit)} event, not ${appLabel(app)}.`);
     const account = await this.resolveAccount(input.botId, app, input.account);
@@ -344,7 +346,7 @@ export class AppTriggerManager {
     let config = patch.restoreConfig ?? trigger.config;
     if (reconfigure && !patch.restoreConfig) {
       this.assertAvailable();
-      const type = await this.remote(() => this.options.broker.triggerType(trigger.event));
+      const type = await this.remote(() => this.backend().triggerType(trigger.event));
       if (!type) throw new AppTriggerError(`${trigger.eventName} can no longer be watched; delete this automation.`, 410);
       const base = patch.config ?? (trigger.app === GMAIL_APP ? { ...trigger.config, query: undefined } : trigger.config);
       config = triggerConfig(type, Object.fromEntries(Object.entries(base).filter(([, value]) => value !== undefined)), filter);
@@ -442,7 +444,7 @@ export class AppTriggerManager {
     const data = { omb_test: true, note: "A test run started from OpenMausBot." };
     if (trigger.remote.triggerId && trigger.remote.state === "active" && this.options.service().available) {
       try {
-        await this.options.broker.testEvent(trigger.remote.triggerId, data);
+        await this.backend().testEvent(trigger.remote.triggerId, data);
         this.wake();
         return { via: "service" };
       } catch (error) {
@@ -601,7 +603,7 @@ export class AppTriggerManager {
 
   /** One long-poll: acks everything handled so far (the cursor) and handles what comes back. */
   async pollOnce(signal?: AbortSignal, waitS = POLL_WAIT_S): Promise<number> {
-    const { events, cursor } = await this.options.broker.poll({ after: this.cursor, waitS, poller: this.pollerId, signal });
+    const { events, cursor } = await this.backend().poll({ after: this.cursor, waitS, poller: this.pollerId, signal });
     if (signal?.aborted) return 0;
     if (events.length || cursor > this.cursor) this.receive(events, cursor);
     return events.length;
@@ -613,7 +615,7 @@ export class AppTriggerManager {
 
   private async reconcileNow(): Promise<void> {
     if (!this.options.service().available) return;
-    const inventory = await this.options.broker.inventory();
+    const inventory = await this.backend().inventory();
     this.usage = { plan: inventory.limits.plan, eventsPerDay: inventory.limits.eventsPerDay, eventsToday: inventory.usage.eventsToday };
     const accounts = await this.options.connectedApps().catch(() => null);
     const bindings = new Map(inventory.triggers.map((binding) => [binding.triggerId, binding]));
@@ -633,14 +635,14 @@ export class AppTriggerManager {
       const binding = bindings.get(triggerId);
       const desired = this.wantsEnabled(triggerId);
       if (binding && (binding.enabled !== desired || (desired && binding.remote?.state === "disabled"))) {
-        await this.options.broker.setEnabled(triggerId, desired).catch((error) => this.log(`could not switch ${triggerId}: ${String(error)}`));
+        await this.backend().setEnabled(triggerId, desired).catch((error) => this.log(`could not switch ${triggerId}: ${String(error)}`));
       }
     }
     const orphans = [...inventory.triggers.map((binding) => binding.triggerId), ...(inventory.unbound ?? []).map((instance) => instance.triggerId)]
       .filter((triggerId) => !wanted.has(triggerId));
     let removed = true;
     for (const triggerId of new Set(orphans)) {
-      await this.options.broker.remove(triggerId).catch((error) => {
+      await this.backend().remove(triggerId).catch((error) => {
         removed = false;
         this.log(`could not remove ${triggerId}: ${String(error)}`);
       });
@@ -666,7 +668,7 @@ export class AppTriggerManager {
     if (!binding || binding.remote?.state === "missing") {
       trigger.remote = { state: "pending" };
       await this.bind(trigger);
-      if (!trigger.enabled && trigger.remote.triggerId) await this.options.broker.setEnabled(trigger.remote.triggerId, false);
+      if (!trigger.enabled && trigger.remote.triggerId) await this.backend().setEnabled(trigger.remote.triggerId, false);
       return;
     }
     trigger.remote = { triggerId: binding.triggerId, state: "active", syncedAt: this.now() };
@@ -730,7 +732,7 @@ export class AppTriggerManager {
 
   private async bind(trigger: StoredTrigger): Promise<void> {
     if (this.serviceOutOfReach()) return;
-    const { triggerId } = await this.options.broker.create({ slug: trigger.event, connectedAccountId: trigger.accountId, config: trigger.config });
+    const { triggerId } = await this.backend().create({ slug: trigger.event, connectedAccountId: trigger.accountId, config: trigger.config });
     trigger.remote = { triggerId, state: "active", syncedAt: this.now() };
     if (trigger.problem?.kind === "error") delete trigger.problem;
   }
@@ -746,12 +748,12 @@ export class AppTriggerManager {
       this.releasePending = true;
       return;
     }
-    await this.options.broker.remove(triggerId);
+    await this.backend().remove(triggerId);
   }
 
   /** A new or restored automation is not in this.triggers yet when its binding is configured. */
   private async applyEnabled(triggerId: string | undefined, alsoEnabled = false): Promise<void> {
-    if (triggerId && !this.serviceOutOfReach()) await this.options.broker.setEnabled(triggerId, alsoEnabled || this.wantsEnabled(triggerId));
+    if (triggerId && !this.serviceOutOfReach()) await this.backend().setEnabled(triggerId, alsoEnabled || this.wantsEnabled(triggerId));
   }
 
   /** The owner's own key, or the service switched off. A service merely not reached yet still gets its calls and retries. */
@@ -808,6 +810,11 @@ export class AppTriggerManager {
     }
   }
 
+  private backend(): AppTriggerBroker {
+    if (!this.options.broker) throw new AppTriggerError(APP_EVENTS_OFF, 409);
+    return this.options.broker;
+  }
+
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
     const next = this.serial.then(work, work);
     this.serial = next.catch(() => undefined);
@@ -817,9 +824,7 @@ export class AppTriggerManager {
   private assertAvailable(): void {
     const service = this.options.service();
     if (service.available) return;
-    throw new AppTriggerError(service.reason === "self-hosted"
-      ? "App events need OpenMausBot's connected apps. This server uses its own Composio key, so it cannot watch apps yet: use a schedule that checks the app, or a webhook."
-      : "Connected apps are not set up here, so app events are unavailable.", 409);
+    throw new AppTriggerError(service.reason === "unavailable" ? "Connected apps are not set up here, so app events are unavailable." : APP_EVENTS_OFF, 409);
   }
 
   private assertWritable(): void {

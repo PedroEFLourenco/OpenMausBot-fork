@@ -1,7 +1,7 @@
 // Everything else the one-time move carries, end to end: this computer's server and a Cloud home
-// (scripts/testing/cloud-send-fixture.ts) with main's own wiring between them and the connected-apps service with a fake
-// Composio behind it. Automations, bot files, memory, the bot and conversation fields, a row over 1 MB, skill extras and
-// a model on the home network; then the check, and a move run again. Disposable homes; no network.
+// (scripts/testing/cloud-send-fixture.ts) with main's own wiring between them. Automations, bot files, memory, the bot and
+// conversation fields, a row over 1 MB, skill extras, an app event and a model on the home network, which both stay here;
+// then the check, and a move run again. Disposable homes; no network.
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,23 +9,21 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
 import type { CloudSendOutcome } from "../electron/cloud-send.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const TOKEN = `ops_fake-kinds-${randomBytes(8).toString("hex")}`;
 const HOME_MODEL_KEY = `sk-fake-home-${randomBytes(8).toString("hex")}`;
-let broker: BrokerFake;
+const APP_EVENT_ID = "trigger-invoices";
+const APP_EVENT_STAYS = "This app automation stays on the computer it came from: My Cloud cannot watch apps. Use a schedule or a webhook here instead.";
 let fx: CloudSendFixture;
 let replyFile = "";
 
 beforeAll(async () => {
-  broker = await startBrokerFake();
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, desktopEngine: `process.env.FAKE_CLAUDE_REPLY_FILE = process.env.HOME + "/long-reply.txt";` });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, desktopEngine: `process.env.FAKE_CLAUDE_REPLY_FILE = process.env.HOME + "/long-reply.txt";` });
   replyFile = join(fx.root, "desktop", "long-reply.txt");
 }, hostTimeout(90_000));
 afterAll(async () => {
   await fx?.close();
-  await broker?.close();
 });
 
 type Side = CloudSendFixture["local"];
@@ -50,13 +48,15 @@ async function turn(side: Side, bot: { id: string }, threadId: string, text: str
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Array<Record<string, any>>).find((bot) => bot.id === id)!;
 const memoryText = async (side: Side, botId: string, path: string) => (await side("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).body.text as string;
 const entries = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+/** My Cloud refuses an app event for good, and the move goes on without it. */
+const appEventStays = () => expect.objectContaining({ key: itemKey.moved("app-event", APP_EVENT_ID), kind: "app-event", label: "Invoices", error: expect.stringContaining(APP_EVENT_STAYS), final: true });
 
 let nova: { id: string; threadId: string };
 let old: { id: string; threadId: string };
 let plan: { threadId: string };
 let room: { id: string; threadId: string };
 let project = "";
-let routineId = "", callId = "", webhookId = "", appEventId = "";
+let routineId = "", callId = "", webhookId = "";
 let webhookHere: { endpointId: string; secret: string };
 let finishedRun = "";
 let longRow = "";
@@ -138,7 +138,8 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   mkdirSync(join(dataDir("cloud"), "workspaces", nova.id), { recursive: true });
   writeFileSync(join(dataDir("cloud"), "workspaces", nova.id, "notes.md"), "Notes My Cloud wrote.\n");
 
-  // Automations: a routine naming this computer's folder with a finished run, a scheduled call, a webhook and an app event.
+  // Automations: a routine naming this computer's folder with a finished run, a scheduled call, a webhook, and an app event
+  // already in this computer's file, read as the app starts.
   const routine = (await local("POST", "/api/routines", { name: "Morning report", prompt: `Read ${dataDir("desktop")}/workspaces/${nova.id}/notes.md and report.`,
     botId: nova.id, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 })).body;
   routineId = (routine.routine ?? routine).id;
@@ -151,20 +152,21 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   const webhook = (await local("POST", "/api/webhooks", { name: "Orders", prompt: "File the order.", botId: nova.id })).body;
   webhookId = webhook.webhook.id;
   webhookHere = { endpointId: webhook.webhook.endpointId, secret: webhook.credential.secret };
-  broker.account(fx.desktopInstallation!.userId, "gmail");
-  const trigger = await local("POST", "/api/app-triggers", { botId: nova.id, name: "Invoices", prompt: "File the invoice.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" });
-  expect(trigger.status, JSON.stringify(trigger.body)).toBeLessThan(300);
-  appEventId = trigger.body.trigger.id;
+  const madeAt = Date.now();
+  writeFileSync(join(dataDir("desktop"), "app-triggers.json"), JSON.stringify({ version: 1, pollerId: "desktop-poller-1", cursor: 0, triggers: [{
+    id: APP_EVENT_ID, name: "Invoices", prompt: "File the invoice.", botId: nova.id, runOn: "maus", enabled: true, app: "gmail", appName: "Gmail",
+    event: "GMAIL_NEW_GMAIL_MESSAGE", eventName: "New Gmail message", delivery: "poll", accountId: "ca_desktop_gmail", config: {},
+    remote: { triggerId: "ti_desktop_invoices", state: "active" }, received: 0, filtered: 0, createdAt: madeAt, updatedAt: madeAt }] }));
+  await fx.relaunch({ kill: false });
+  expect(((await local("GET", "/api/app-triggers")).body.triggers as Array<{ id: string }>).map((entry) => entry.id)).toEqual([APP_EVENT_ID]);
 
   // A model on the home network, which stays here.
   expect((await local("PATCH", "/api/config", { openaiCompat: { key: HOME_MODEL_KEY, url: "http://192.168.1.20:11434/v1", model: "llama" } })).status).toBe(200);
 
   first = await fx.move();
   expect(first.result.failed, JSON.stringify(first.result.failed)).toEqual([]);
-  const triggersThere = async () => (await onCloud("GET", "/api/app-triggers")).body.triggers as Array<{ id: string; enabled: boolean }>;
-  expect(await triggersThere(), "an app event goes only when this computer lets go of it").toEqual([]);
   const final = await fx.move({ final: true });
-  expect(final.result.failed, JSON.stringify(final.result.failed)).toEqual([]);
+  expect(final.result.failed, JSON.stringify(final.result.failed)).toEqual([appEventStays()]);
 
   const report = await fx.check();
   expect(report.gaps, JSON.stringify(report.gaps)).toEqual({ items: [], parts: [], memory: [], rooms: [], connections: [], conversations: [], files: [], runs: [], journal: [], learned: [], teams: [], settings: [] });
@@ -188,8 +190,8 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   expect(hookThere.endpointId).not.toBe(webhookHere.endpointId);
   expect(address.secret).not.toBe(webhookHere.secret);
   expect(address.endpointUrl.endsWith(`/hooks/${hookThere.endpointId}`)).toBe(true);
-  expect((await triggersThere()).find((entry) => entry.id === appEventId)).toMatchObject({ enabled: false });
-  expect(((await local("GET", "/api/app-triggers")).body.triggers as Array<{ id: string }>).map((entry) => entry.id), "this computer no longer collects it").not.toContain(appEventId);
+  expect((await onCloud("GET", "/api/app-triggers")).body.triggers, "My Cloud cannot watch apps").toEqual([]);
+  expect(((await local("GET", "/api/app-triggers")).body.triggers as Array<{ id: string }>).map((entry) => entry.id), "this computer keeps its app event").toEqual([APP_EVENT_ID]);
 
   // Memory merged: every fact once.
   const merged = entries(await memoryText(onCloud, nova.id, "MEMORY.md"));
@@ -245,7 +247,7 @@ it("a move run again changes nothing on My Cloud, and its check still finds ever
   const manifest = async () => (await fx.onCloud("GET", "/api/cloud-send/manifest")).body;
   const before = await manifest();
   const again = await fx.move({ final: true });
-  expect(again.result).toMatchObject({ bots: [], updatedBots: [], skills: 0, logins: 0, onePassword: false, settings: [], failed: [], moved: 0, memory: 0,
+  expect(again.result).toMatchObject({ bots: [], updatedBots: [], skills: 0, logins: 0, onePassword: false, settings: [], failed: [appEventStays()], moved: 0, memory: 0,
     files: { sent: 0, kept: 0 }, conversationSettings: 0, chats: { conversations: 0, messages: 0, left: 0 } });
   expect(await manifest()).toEqual(before);
   expect((await fx.check()).ok).toBe(true);

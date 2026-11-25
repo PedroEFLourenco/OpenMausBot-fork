@@ -3,7 +3,6 @@ import { ExternalLink, Loader2, LogIn } from "lucide-react";
 import { api, ApiError, useStore } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
-import { engineSignedIn } from "@/lib/product-events";
 import { type DeviceSignInStatus } from "./DeviceSignIn";
 
 const SIGN_IN_HOSTS = ["claude.com", "claude.ai", "console.anthropic.com", "platform.claude.com"];
@@ -29,12 +28,10 @@ function ended(phase: "expired" | "failed", message?: string): DeviceSignInStatu
 }
 
 /** `autoStart` begins at once and opens Anthropic's page; `onDone` hears the outcome so an account list can close it. */
-export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }: {
+export function ClaudeSignIn({ instanceId, autoStart = false, onDone }: {
   instanceId: string;
   autoStart?: boolean;
   onDone?: (signedIn: boolean) => void;
-  /** A sign-in is starting. */
-  onStart?: () => void;
 }) {
   const { refreshInstances, refreshModels } = useStore();
   const [auth, setAuth] = useState<DeviceSignInStatus | null>(null);
@@ -48,7 +45,6 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }:
   const succeeded = async () => {
     setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
     setCode("");
-    engineSignedIn("claude", "code");
     // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
@@ -66,7 +62,6 @@ export function ClaudeSignIn({ instanceId, autoStart = false, onDone, onStart }:
   const start = async () => {
     setBusy("start");
     setError(null);
-    onStart?.();
     try {
       const { auth: next }: { auth: DeviceSignInStatus } = await api(`${base}/start`, { method: "POST" });
       setCode("");

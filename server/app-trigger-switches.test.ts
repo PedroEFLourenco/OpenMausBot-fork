@@ -14,7 +14,6 @@ function harness() {
   folders.push(dir);
   let exists = false, enabled = false;
   const broker: AppTriggerBroker = {
-    triggerTypes: async () => ({}),
     triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
     create: async () => { if (!exists) { exists = true; enabled = true; } return { triggerId: "shared-copy" }; },
     setEnabled: async (_id, value) => { enabled = value; },

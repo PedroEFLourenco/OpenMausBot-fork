@@ -9,9 +9,7 @@ export interface Connection {
   launcher?: string;
   for?: string[];
   signIn?: true;
-  mode?: "managed" | "own";
   account?: string;
-  installationId?: string;
 }
 
 /** The computer an MCP server that needs it is marked as running on. */
@@ -23,7 +21,7 @@ export interface ConnectionsRead extends CollectedConnections { engines: string[
 
 export interface ConnectionsLocal {
   json(route: string): Promise<unknown>;
-  handoff(what: { kind: "connection"; id: string } | { kind: "composio-share"; for: string } | { kind: "connection-release"; id: string; digest: string }): Promise<any>;
+  handoff(what: { kind: "connection"; id: string } | { kind: "connection-release"; id: string; digest: string }): Promise<any>;
 }
 
 export interface ConnectionsTarget {
@@ -53,7 +51,7 @@ export class ConnectionMoveError extends Error {
 
 export function parseConnections(value: unknown): ConnectionsRead | null;
 export function collectConnections(local: ConnectionsLocal): Promise<CollectedConnections>;
-export function adoptComposioId(target: ConnectionsTarget, options: { local: ConnectionsLocal; here: Connection; there: Connection | null; managedApps?: boolean; t?: (key: string, params?: Record<string, string | number>) => string }):
+export function adoptComposioId(target: ConnectionsTarget, options: { local: ConnectionsLocal; here: Connection; there: Connection | null }):
   Promise<{ shared: true } | { kept: true; missing: string[] }>;
 export function sendConnections(collected: CollectedConnections, target: ConnectionsTarget, options: {
   local: ConnectionsLocal;

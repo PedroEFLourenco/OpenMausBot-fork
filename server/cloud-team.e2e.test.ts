@@ -8,10 +8,11 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
 import { personKey } from "./person-key.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
+const KEY = "ak_team_project_key";
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADMIN = { email: "ben@acme.test", role: "admin" as const };
 const MEMBER_A = { email: "ada@acme.test", role: "member" as const };
@@ -20,14 +21,14 @@ const ENGINE = `import { readFileSync as readToolCalls } from "node:fs";
 process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
 try { process.env.FAKE_CLAUDE_TOOL_CALLS = readToolCalls(process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json", "utf8"); } catch {}`;
 
-let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake;
+let fx: CloudSendFixture, team: CloudTeamFixture, project: FakeComposioProject;
 let owner = "", admin = "", ada = "", cleo = "";
 let bot: { id: string; mainThreadId: string };
 const adaKey = personKey({ id: "", email: MEMBER_A.email }), benKey = personKey({ id: "", email: ADMIN.email });
 
 beforeAll(async () => {
-  broker = await startBrokerFake();
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE } });
+  project = await startFakeComposioProject(KEY);
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -40,7 +41,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fx?.close();
-  await broker?.close();
+  await project?.close();
 });
 
 const dump = () => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { systemPrompt: string; prompt: unknown; mcpConfig: { mcpServers: Record<string, unknown> } };
@@ -278,7 +279,7 @@ it("a member's upload is hers alone; a team file is everyone's; About you is per
 }, hostTimeout(120_000));
 
 it("a person's own connected apps cannot be brought into the team, and the team's connection serves any member's turn", async () => {
-  const refused = await team.as(owner, "POST", "/api/cloud-connections/connected-apps", { share: "share-code-from-a-laptop", apps: ["gmail"] });
+  const refused = await team.as(owner, "POST", "/api/cloud-connections/connected-apps", { apiKey: "ak_from_a_laptop", userId: "openmausbot_laptop", apps: ["gmail"] });
   expect(refused.status).toBe(403);
   expect(refused.body.error).toBe("Personal connections never enter Acme. Ask an admin to connect these apps for Acme.");
   expect((await team.as(owner, "PUT", "/api/cloud-connections/email", { accounts: [{ address: "owner@example.test" }] })).body.error).toContain("Personal connections never enter Acme");
@@ -292,16 +293,24 @@ it("a person's own connected apps cannot be brought into the team, and the team'
     });
   }
   expect((await fx.onCloud("GET", "/api/cloud-send/manifest")).status).toBe(200);
-  // My Cloud still takes its owner's share (the one-time move), as before.
-  expect((await fx.onCloud("POST", "/api/cloud-connections/connected-apps", { share: "not-a-real-code", apps: [] })).status).not.toBe(403);
-  // The Team Cloud's own installation on the connected-apps service, registered as it started, is the team's: every member's view says connected apps are set up.
-  const teamInstallation = broker.installationIds().filter((id) => broker.actingUser(id) === broker.userFor(id) && id !== fx.desktopInstallation?.id).at(-1)!;
-  expect(teamInstallation).toBeTruthy();
-  broker.account(broker.userFor(teamInstallation), "gmail");
-  expect((await team.as(ada, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed" });
-  expect((await team.as(cleo, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "managed" });
-  const seen = await turn(cleo, await newThread(cleo, "Cleo and Scout"), "Check my mail.");
-  expect(Object.keys(seen.mcpConfig.mcpServers)).toContain("composio");
+  // My Cloud still takes its owner's own project (the one-time move): a request without one fails on its shape, not as personal.
+  const malformed = await fx.onCloud("POST", "/api/cloud-connections/connected-apps", { apps: [] });
+  expect([malformed.status, malformed.body.error]).toEqual([400, "send {apiKey, userId, apps}"]);
+  // The team's own Composio project serves every member: each one's view says connected apps are set up.
+  const started = await team.as(owner, "POST", "/api/connectors/gmail/authorize", {});
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  const teamUser = project.links.at(-1)!.user;
+  project.connect(teamUser, "gmail");
+  expect((await team.as(ada, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "self-hosted" });
+  expect((await team.as(cleo, "GET", "/api/config")).body.composio).toEqual({ configured: true, mode: "self-hosted" });
+  scriptToolCalls([{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 1 } }] } }]);
+  try {
+    const seen = await turn(cleo, await newThread(cleo, "Cleo and Scout"), "Check my mail.");
+    expect(Object.keys(seen.mcpConfig.mcpServers)).toContain("composio");
+  } finally {
+    scriptToolCalls(null);
+  }
+  expect(project.toolCalls.filter((call) => call.slugs.includes("GMAIL_FETCH_EMAILS")).map((call) => call.user), "Cleo's turn ran as the team").toEqual([teamUser]);
 }, hostTimeout(120_000));
 
 it("a member cannot save a login from a sign-in card: the team's refusal arrives with its key, and nothing is saved", async () => {

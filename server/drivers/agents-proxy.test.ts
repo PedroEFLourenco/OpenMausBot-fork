@@ -680,7 +680,6 @@ describe("agents-proxy MCP surface", () => {
       "extract",
       "what_changed",
       "message_person",
-      "report_bug",
       "share",
       "memory_update",
       "retry_thread",

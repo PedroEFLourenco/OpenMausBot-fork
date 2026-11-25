@@ -81,7 +81,7 @@ export interface AppEventAttempt {
 }
 
 export interface AppTriggerService {
-  /** "self-hosted": this server uses its own Composio key, which app events do not support. "off": OMB_COMPOSIO_BROKER=off. */
+  /** Why app events can't work here. "off": this server has no app-event service. */
   available: boolean;
   reason?: "self-hosted" | "unavailable" | "off";
   plan?: "desktop" | "cloud";

@@ -137,7 +137,7 @@ field and in rich text), and a press on a `<select>` opens the view's own list (
 (`select_choose`) reaches the page. CI's `ui-smoke` job runs it.
 
 Input that does not reach a page is logged as `browser input: <who> <what> dropped reason=<code> engine=<engine>
-transport=<v1|v2|tools> session=<id>`, counted since the server started, and the counts go into a `@devs` report.
+transport=<v1|v2|tools> session=<id>`, counted since the server started.
 The codes are listed in `server/browser/input-log.ts`. A line never carries page content, typed text or an address.
 
 Focused automated coverage:

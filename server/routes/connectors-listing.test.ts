@@ -8,13 +8,13 @@ function setup(overrides: Partial<ConnectorListingDeps["composio"]> = {}) {
   const composio = {
     listToolkits: vi.fn(async () => ({ cards: [{ slug: "gmail", label: "Gmail", blurb: "", logo: null, domain: null }], source: "api" as const, pagination: { items: 1, stalled: false, complete: true }, fresh: false })),
     configured: () => true,
-    connectionMode: () => "managed" as const,
+    connectionMode: () => "self-hosted" as const,
     connectorSetup: vi.fn(() => "ready" as const),
     connectorAvailability: vi.fn(() => "configured" as const),
     sharedConnectedInventory: vi.fn(async () => ({ complete: true, services: { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [] } } })),
     ...overrides,
   };
-  const route = createConnectorListingRoutes({ cfg: () => ({}), composio, managedHost: true });
+  const route = createConnectorListingRoutes({ cfg: () => ({}), composio });
   const call = async (method: string, path: string, headers: Record<string, string> = {}) => {
     const json = vi.fn();
     const out = await route({ req: { headers } as IncomingMessage, res: {} as ServerResponse, path, method, json } as unknown as RouteContext);
@@ -29,10 +29,10 @@ describe("the Apps page's listing routes", () => {
     const { answer } = await call("GET", "/api/connectors/catalog");
     expect(answer![1]).toBe(200);
     expect(answer![2]).toEqual({
-      configured: true, mode: "managed", setup: "ready", source: "api",
+      configured: true, mode: "self-hosted", setup: "ready", source: "api",
       cards: [expect.objectContaining({ slug: "gmail" })], pagination: { items: 1, stalled: false, complete: true },
     });
-    expect(composio.connectorSetup).toHaveBeenCalledWith({}, true);
+    expect(composio.connectorSetup).toHaveBeenCalledWith({});
   });
 
   it("answers the connected apps from the shared read, and reads anew only for Refresh", async () => {

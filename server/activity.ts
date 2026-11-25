@@ -126,7 +126,6 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   publish_app: "activity.tool.team.publishApp",
   publish_page: "activity.tool.team.publishPage",
   raise_escalation: "activity.tool.team.raiseEscalation",
-  report_bug: "activity.tool.team.reportBug",
   request_credential: "activity.tool.team.requestCredential",
   request_sign_in: "activity.tool.team.requestSignIn",
   retry_thread: "activity.tool.team.retryThread",

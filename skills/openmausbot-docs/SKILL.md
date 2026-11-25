@@ -38,7 +38,7 @@ describe a setting from memory: read the setting, the file, or the page.
 | `bots.json` | One record per bot: its standing instructions (`soul`), model, folder, approval level, peers and look. |
 | `bots/<botId>/SOUL.md` | A mirror of that bot's standing instructions. The record is the source of truth; `soulDrift` records that the two differed at the last turn. |
 | `routines.json` | Routines, their runs, and webhook receipts. |
-| `app-triggers.json` | Automations that fire on an app event. |
+| `app-triggers.json` | App-event automations. App events are off in this build, so none of them fire. |
 | `workspaces/<botId>/` | The bot's own folder: `MEMORY.md`, `memory/<topic>.md`, `memory/log/<date>.md`, its private `skills/`. |
 | `skills-library/index.json` | Skills imported into the shared library: hashes, source, review state. |
 | `skill-state/` | Per-bot skill imports and their revisions. |

@@ -1,6 +1,6 @@
 // Each person's inbox on a Team Cloud, end to end (docs/team-cloud.md "One inbox per person"): Acme's Owner Cleo and
 // a member Ben, the synthetic Claude CLI calling message_person through the real agents MCP server, real approval
-// cards through the permission socket, and Ben's own Google Calendar on the fake connected-apps service. A bot's "tell
+// cards through the permission socket, and Ben's own Google Calendar in the team's fake Composio project. A bot's "tell
 // Ben", an @Ben and an approval routed to Ben land in his inbox, his chat with his Chief, with one notification
 // each; his answer reaches the bot that asked, which carries on; his assistant answers when he is free, labelled, and
 // leaves decisions and his private chats alone. The asks waiting on him are counted on his inbox, live, and each stops
@@ -13,12 +13,16 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { memberComposioUser } from "./team-connections.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
+const KEY = "ak_team_project_key";
+const TEAM_ID = "team-acme-1";
 const CLEO = { email: "cleo@acme.test", role: "owner" as const };
 const BEN = { email: "ben@acme.test", role: "member" as const };
 const BEN_KEY = personKey({ id: "", email: BEN.email });
+const BEN_USER = memberComposioUser(TEAM_ID, BEN_KEY);
 const SECRET = "interviewing at Globex";
 // Each turn reads its scripted calls again; a conversation's engine stays warm across turns. One started while the
 // hang-mode file exists holds each turn until the release file exists, so a card can be asked through its socket.
@@ -40,7 +44,7 @@ type Task = { threadId: string; title: string; inbox?: true; private?: true; ope
 type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; busy?: boolean; activity?: string; tasks?: Task[] };
 type Frame = { kind: string; bot?: Bot; notification?: { kind: string; botId: string; threadId: string; title: string; body: string; forPerson?: string } };
 
-let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake;
+let fx: CloudSendFixture, team: CloudTeamFixture, project: FakeComposioProject;
 let cleo = "", ben = "";
 let scout: Bot, chief: Bot, reporter: Bot;
 let cleoThread = "", benThread = "", inbox = "";
@@ -161,8 +165,8 @@ async function askedOfBen(ask: (requestId: string) => Record<string, unknown>) {
 }
 
 beforeAll(async () => {
-  broker = await startBrokerFake();
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE } });
+  project = await startFakeComposioProject(KEY);
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: TEAM_ID, name: "Acme", engine: ENGINE, env: { COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api } } });
   team = fx.team!;
   writeFileSync(file("release"), "");
   cleo = (await team.pair(CLEO)).token!;
@@ -186,13 +190,13 @@ beforeAll(async () => {
   // Google Calendar is each person's own on Acme, and Ben connected his.
   expect((await team.as(cleo, "PUT", "/api/team/connection-scopes", { kind: "app", id: "googlecalendar", scope: "person" })).status).toBe(200);
   expect((await team.as(ben, "POST", "/api/team/my-connections/apps/googlecalendar/connect", {})).status).toBe(200);
-  const benUser = broker.userFor(broker.installationIds().at(-1)!);
-  broker.account(benUser, "googlecalendar", BEN.email);
+  expect(project.links).toEqual([{ user: BEN_USER, toolkit: "googlecalendar" }]);
+  project.connect(BEN_USER, "googlecalendar", BEN.email);
   // At noon two days on, so the busy hour never runs past midnight, which the prompt words as two days.
   const noon = new Date(Date.now() + 2 * 24 * 60 * 60_000);
   noon.setHours(12, 0, 0, 0);
   const start = noon.getTime();
-  broker.calendarEvents[benUser] = [{ id: "ev1", summary: "Interview at Globex", status: "confirmed", location: "Globex HQ", attendees: [{ email: "hr@globex.test" }],
+  project.calendarEvents[BEN_USER] = [{ id: "ev1", summary: "Interview at Globex", status: "confirmed", location: "Globex HQ", attendees: [{ email: "hr@globex.test" }],
     start: { dateTime: new Date(start).toISOString() }, end: { dateTime: new Date(start + 60 * 60_000).toISOString() } }];
   bens = listen(ben);
   cleos = listen(cleo);
@@ -203,7 +207,7 @@ afterAll(async () => {
   for (const socket of sockets) socket.destroy();
   for (const stream of streams) stream.abort();
   await fx?.close();
-  await broker?.close();
+  await project?.close();
 });
 
 it("lands a bot's \"tell Ben\" in his inbox, his chat with his Chief, with one notification and nothing else of Cleo's chat", async () => {

@@ -26,7 +26,7 @@ vi.mock("@/state/store", async () => {
         fixture.catalogRequests += 1;
         const cards = fixture.cards;
         if (fixture.hold) await new Promise<void>((resolve) => fixture.held.push(resolve));
-        return { cards, source: "api", configured: true, mode: "managed", setup: "ready" };
+        return { cards, source: "api", configured: true, mode: "self-hosted", setup: "ready" };
       }
       if (path.startsWith("/api/connectors/suggestions")) return { cards: [], pick: "available" };
       throw new Error(`unexpected ${path}`);
@@ -48,7 +48,6 @@ vi.mock("@/lib/connected-apps", () => ({
   rememberConnectorStatus: () => {},
 }));
 vi.mock("@/lib/connected-apps-cache", () => ({ readCachedInventory: () => null, writeCachedInventory: () => {} }));
-vi.mock("@/lib/product-events", () => ({ connectorConnect: vi.fn() }));
 vi.mock("./McpServersPanel", () => ({ McpServersPanel: () => null }));
 vi.mock("./XCard", () => ({ X_CARD_SEARCH: "x", XCard: () => null }));
 vi.mock("./PostizCard", () => ({ PostizCard: () => null }));

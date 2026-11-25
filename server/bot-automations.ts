@@ -7,7 +7,7 @@ import type { WebhookManager } from "./webhooks.ts";
 interface Automations {
   routines: Pick<RoutineManager, "removeForBot" | "listRoutines" | "listRuns">;
   webhooks: Pick<WebhookManager, "removeForBot" | "list">;
-  /** App events: removing one also releases its watch on the connected-apps service. */
+  /** App events: removing one also releases its watch on the app-event service. */
   apps?: Pick<AppTriggerManager, "list" | "remove">;
   waits?: Pick<WaitManager, "removeForBot" | "owners">;
 }

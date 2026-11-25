@@ -254,13 +254,13 @@ jobs:
         env:
           OMB_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
         run: node scripts/testing/ci-retry-summary.mjs
-      - name: Broker and Electron unit tests
+      - name: Electron unit tests
         if: matrix.node_tests
         # About two minutes on macOS and Windows, which the duration sequencer
         # counts against this shard; node --test has no overall deadline, so a
         # file that never exits would otherwise hold the job to its cap.
         timeout-minutes: 5
-        run: pnpm broker:test && pnpm test:electron
+        run: pnpm test:electron
 
   behavior-evals:
     needs: static
@@ -525,57 +525,6 @@ jobs:
       - run: pnpm test
         env:
           RELAY_FUZZ_MS: ${{ github.event_name == 'schedule' && '600000' || '20000' }}
-
-  deploy-composio-broker:
-    # Only deploys on push to upstream main. PRs run the control-plane tests
-    # but do not deploy: the wiring is exercised end-to-end only by a merged
-    # commit, so an unreviewed branch can never push to production. Closes
-    # the deploy gap that left #1914's broker fix (45cc2cf) sitting in
-    # source without reaching Cloudflare.
-    needs: [control-plane]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    name: deploy composio broker (Cloudflare Worker)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # A repo without the secret (a fork, or before the token is created)
-      # skips the deploy with a warning instead of failing every main push.
-      - id: token
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Composio broker not deployed::CLOUDFLARE_API_TOKEN is not set, so the broker Worker was not deployed."
-          fi
-      - if: steps.token.outputs.present == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - if: steps.token.outputs.present == 'true'
-        uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
-      - if: steps.token.outputs.present == 'true'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - if: steps.token.outputs.present == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.token.outputs.present == 'true'
-        run: pnpm broker:check
-      - if: steps.token.outputs.present == 'true'
-        run: pnpm broker:test
-      - name: Deploy the composio broker Worker via Wrangler
-        if: steps.token.outputs.present == 'true'
-        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Mirrors the local `pnpm broker:deploy` script so CI is the same
-          # command a developer runs by hand. The token is created in the
-          # Cloudflare dashboard with Workers Scripts:Edit on the broker
-          # account; store it as the CLOUDFLARE_API_TOKEN repo secret.
-          command: deploy --config cloudflare/composio-broker/wrangler.jsonc
 
   ui-smoke:
     needs: static

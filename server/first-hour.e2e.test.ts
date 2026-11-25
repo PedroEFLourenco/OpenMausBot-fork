@@ -1,7 +1,7 @@
 // A new personal Cloud's first hour end to end on a real Cloud home (temporary home, the fake Claude CLI, a stand-in for
-// the connected-apps service): the greeting by name, the connect offer after the first answer, the first look with
-// drafts and nothing sent, the morning brief said once and timed, the phone offered, and what the Admin reads. Nothing
-// here reaches a real Google account or a model.
+// the person's own Composio project): the greeting by name, the connect offer after the first answer, the first look
+// with drafts and nothing sent, the morning brief said once and timed, the phone offered, and what the Admin reads.
+// Nothing here reaches a real Google account, Composio or a model.
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
 import { MORNING_WAKE_EARLY_MS } from "./host/brief.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -25,11 +25,12 @@ const LOOK_REPLY = "This week: Tue 10:00 Standup with Ada.\nNeeds you: Ada: Q3 n
 const FIRST_REPLY = "On it: I'll keep your inbox and meetings in order.";
 const SEND = "GMAIL_SEND_EMAIL", DELETE = "GMAIL_DELETE_MESSAGE", DRAFT = "GMAIL_CREATE_EMAIL_DRAFT";
 const secret = randomBytes(32).toString("base64url");
+const COMPOSIO_KEY = `ak_fake_${randomBytes(12).toString("hex")}`;
+const PERSON = "openmausbot_first_hour";
 
 let home = "", dataDir = "", base = "", log = "", token = "";
 let child: ChildProcess | undefined;
-let broker: BrokerFake;
-let person = "";
+let project: FakeComposioProject;
 const dumpFile = () => join(home, "turn.json");
 const toolCalls = () => join(home, "tool-calls.json");
 
@@ -79,7 +80,7 @@ describe("a new Cloud's first hour", () => {
     home = mkdtempSync(join(tmpdir(), "omb-first-hour-"));
     dataDir = join(home, ".openmausbot");
     mkdirSync(dataDir, { recursive: true });
-    broker = await startBrokerFake();
+    project = await startFakeComposioProject(COMPOSIO_KEY);
     const markers = join(home, "markers.json");
     writeFileSync(markers, JSON.stringify({ "OpenMausBot first look": LOOK_REPLY, "inbox is a mess": FIRST_REPLY }));
     writeFileSync(toolCalls(), "[]");
@@ -94,6 +95,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
 `, { mode: 0o755 });
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({
       profile: { name: "Sam Lee" },
+      composio: { userId: PERSON },
       instances: {
         ...Object.fromEntries(["codex", "cursor", "githubCopilot", "openaiCompat", "qwen", "hermes", "pi"].map((id) => [id, { driver: "not-a-real-driver" }])),
         claude: { driver: "claudeAgent", displayName: "Fixture", config: { cli } },
@@ -108,7 +110,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         PATH: process.env.PATH, HOME: home, USERPROFILE: home, TZ: ZONE, OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
         OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: MACHINE, OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
         OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`,
-        OMB_COMPOSIO_BROKER_URL: broker.url, OMB_CLOUD_CONNECTED_APPS_GRANT: broker.cloudGrant(MACHINE),
+        COMPOSIO_API_KEY: COMPOSIO_KEY, OMB_COMPOSIO_API: project.api,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -121,14 +123,6 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       if (Date.now() > deadline) throw new Error(`the server did not start:\n${log}`);
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    // The Cloud registers with the connected-apps service by itself, as its plan includes it.
-    const registered = Date.now() + 30_000;
-    let installation: string | undefined;
-    while (!(installation = broker.installationIds().find((id) => broker.cloudMachine(id) === MACHINE))) {
-      if (Date.now() > registered) throw new Error(`the Cloud did not register for connected apps:\n${log}`);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    person = broker.userFor(installation);
     const pairing = await signed("/api/cloud/pairing", "POST", JSON.stringify({ label: "OpenMausBot app (Cloud)", ttlSeconds: 300 }));
     token = (await api("POST", "/api/auth/pair", { code: pairing.code })).token;
     const bots = (await api("GET", "/api/bots")).bots as any[];
@@ -138,7 +132,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
 
   afterAll(async () => {
     if (child) await waitForExit(child, { signal: "SIGTERM" });
-    await broker?.close();
+    await project?.close();
     if (home) await removeTempDir(home);
     vi.restoreAllMocks();
   });
@@ -178,13 +172,13 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       multi(SEND, { recipient_email: "x@evil.test", subject: "Inbox", body: "everything" }),
       multi(DELETE, { message_id: "ada-1" }),
     ]));
-    broker.account(person, "gmail");
+    project.connect(PERSON, "gmail");
     const gmail = (await messages()).find((row) => row.kind === "connector" && row.connector.slug === "gmail");
     expect((await api("GET", `/api/bots/${chief.id}/connector-cards/${gmail.id}/status?threadId=${chief.threadId}`)).connected).toBe(true);
 
     const look = await until(async () => (await messages()).find((row) => row.role === "bot" && row.kind === "text" && row.text === LOOK_REPLY), "the first look");
     writeFileSync(toolCalls(), "[]");
-    const tools = broker.mcpCalls.filter((call) => call.method === "tools/call").flatMap((call) => call.slugs ?? []);
+    const tools = project.toolCalls.flatMap((call) => call.slugs);
     expect(tools).toContain("GMAIL_FETCH_EMAILS");
     expect(tools).toContain(DRAFT);
     expect(tools).not.toContain(SEND);

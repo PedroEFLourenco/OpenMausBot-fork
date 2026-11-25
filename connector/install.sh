@@ -2,14 +2,14 @@
 # MausBot on a server of your own: checks the server, installs the bot box's two security profiles, starts the MausBot
 # connector and connects it to MausBot with the one-time code MausBot shows. Running it again repairs the install.
 #
-#   curl -fsSL https://cloud.openmausbot.com/install.sh | sudo sh -s -- <code>
+#   curl -fsSL https://<admin>/install.sh | sudo sh -s -- <code>
 #
 # On a server where you already installed MausBot yourself (deploy/install.sh, in /opt/openmausbot) it connects that
 # MausBot instead of starting another: the connector then runs in customer-run mode, where MausBot may only start,
 # stop, update and back up your server and learns only its versions, health and seat count (connector/src/customer-run.ts).
 #
-#   curl -fsSL https://cloud.openmausbot.com/install.sh | sudo sh -s -- uninstall               (keeps your data)
-#   curl -fsSL https://cloud.openmausbot.com/install.sh | sudo sh -s -- uninstall --delete-data (deletes it too)
+#   curl -fsSL https://<admin>/install.sh | sudo sh -s -- uninstall               (keeps your data)
+#   curl -fsSL https://<admin>/install.sh | sudo sh -s -- uninstall --delete-data (deletes it too)
 #
 # MausBot serves this file with its own address and the connector's image (pinned by digest) filled in below.
 set -eu

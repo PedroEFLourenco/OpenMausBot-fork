@@ -1,4 +1,4 @@
-// A real Team Cloud (OMB_CLOUD_ROLE=team) with the fake connected-apps service and fake MCP servers: connections the team
+// A real Team Cloud (OMB_CLOUD_ROLE=team) with its own fake Composio project and fake MCP servers: connections the team
 // makes once, and connections each person makes for themselves. Ada's own Gmail and mail key reach only work her own
 // message started: her private chat, her own line in a group chat, and the work those hand on to other bots. Never
 // anyone else's request or the work it hands on, Cleo's chat or an admin; and no admin read ever holds them. The engine
@@ -10,17 +10,21 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { CLOUD_HOST, launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
-import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { memberComposioUser } from "./team-connections.ts";
+import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { readRegistry } from "./testing/registry.ts";
 
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
+const KEY = "ak_team_project_key";
+const TEAM_ID = "team-acme-1";
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADMIN = { email: "ben@acme.test", role: "admin" as const };
 const ADA = { email: "ada@acme.test", role: "member" as const };
 const CLEO = { email: "cleo@acme.test", role: "member" as const };
+const ADA_USER = memberComposioUser(TEAM_ID, personKey({ id: "", email: ADA.email }));
 const ADA_KEY = "ada-own-mail-key-5521";
 const TEAM_KEY = "team-mail-key-9034";
 // Each turn reads its scripted calls again: a conversation's engine stays warm across turns, as in production.
@@ -29,17 +33,17 @@ process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + 
 process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/marker-replies.json";`;
 const LINK = "https://cloud.example.test/cloud/team/team-acme-1";
 
-let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake, mail: FakeHttpMcp, notes: FakeHttpMcp, oauth: FakeOAuth;
+let fx: CloudSendFixture, team: CloudTeamFixture, project: FakeComposioProject, mail: FakeHttpMcp, notes: FakeHttpMcp, oauth: FakeOAuth;
 let owner = "", admin = "", ada = "", cleo = "";
 let bot: { id: string; mainThreadId: string };
-let teamUser = "", adaUser = "", adaThread = "", cleoThread = "", roomId = "", roomThread = "";
+let teamUser = "", adaThread = "", cleoThread = "", roomId = "", roomThread = "";
 
 beforeAll(async () => {
-  broker = await startBrokerFake();
+  project = await startFakeComposioProject(KEY);
   mail = await startFakeHttpMcp({ tools: [{ name: "read_inbox" }] });
   oauth = await startFakeOAuth();
   notes = await startFakeHttpMcp({ tools: [{ name: "read_notes" }], acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: TEAM_ID, name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0", COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -48,9 +52,11 @@ beforeAll(async () => {
   const created = await team.as(owner, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   bot = created.body.bot;
-  // The Team Cloud registered its own installation as it started: the team's Gmail is connected there.
-  teamUser = broker.userFor(broker.installationIds().filter((id) => id !== fx.desktopInstallation?.id && broker.actingUser(id) === broker.userFor(id)).at(-1)!);
-  broker.account(teamUser, "gmail", "team@acme.test");
+  // The owner connects the team's Gmail once: it is the team's own Composio user in its project.
+  const connected = await team.as(owner, "POST", "/api/connectors/gmail/authorize", {});
+  expect(connected.status, JSON.stringify(connected.body)).toBe(200);
+  teamUser = project.links.at(-1)!.user;
+  project.connect(teamUser, "gmail", "team@acme.test");
   const added = await team.as(owner, "POST", "/api/mcp/servers", { name: "mail", type: "http", url: mail.url, headers: { Authorization: `Bearer ${TEAM_KEY}` } });
   expect(added.status, JSON.stringify(added.body)).toBeLessThan(300);
   expect((await team.as(owner, "PATCH", "/api/mcp/servers/mail", { enabled: true })).status).toBe(200);
@@ -63,7 +69,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fx?.close();
-  await broker?.close();
+  await project?.close();
   await mail?.close();
   await notes?.close();
   await oauth?.close();
@@ -98,7 +104,7 @@ async function turn(token: string, threadId: string, text: string, options: { ro
   const seen = dump();
   return { ...seen, servers: Object.keys(seen.mcpConfig?.mcpServers ?? {}), config: JSON.stringify(seen.mcpConfig ?? {}), thread: JSON.stringify((await messages(token, threadId)).body) };
 }
-const gmailCallsBy = (user: string) => broker.mcpCalls.filter((call) => call.method === "tools/call" && call.user === user).length;
+const gmailCallsBy = (user: string) => project.toolCalls.filter((call) => call.user === user).length;
 
 it("keeps every connection the team's until an admin says otherwise", async () => {
   const before = gmailCallsBy(teamUser);
@@ -129,15 +135,13 @@ it("lets Ada connect her own Gmail and mail key, and nobody reads them back", as
   expect(empty.status).toBe(200);
   expect(empty.body).toMatchObject({ team: { name: "Acme" }, link: LINK, email: ADA.email,
     apps: [{ slug: "gmail", name: "Gmail", connected: false }], mcp: [{ name: "mail", connected: false, offers: "key" }] });
-  const before = broker.installationIds().length;
   const started = await team.as(ada, "POST", "/api/team/my-connections/apps/gmail/connect", {});
   expect(started.status, JSON.stringify(started.body)).toBe(200);
   expect(started.body.url).toMatch(/^https:\/\/backend\.composio\.dev\/link\//);
-  // Her own installation on the connected-apps service: her own Composio user, never the team's.
-  expect(broker.installationIds().length).toBe(before + 1);
-  adaUser = broker.userFor(broker.installationIds().at(-1)!);
-  expect(adaUser).not.toBe(teamUser);
-  broker.account(adaUser, "gmail", "ada.private@gmail.example");
+  // Her own Composio user in the team's project, never the team's.
+  expect(project.links.at(-1)).toEqual({ user: ADA_USER, toolkit: "gmail" });
+  expect(ADA_USER).not.toBe(teamUser);
+  project.connect(ADA_USER, "gmail", "ada.private@gmail.example");
   expect((await team.as(ada, "PUT", "/api/team/my-connections/mcp/mail/key", { value: ADA_KEY })).body).toEqual({ ok: true });
   // A team app is not hers to connect, and Slack is the team's.
   expect((await team.as(ada, "POST", "/api/team/my-connections/apps/slack/connect", {})).status).toBe(409);
@@ -155,11 +159,10 @@ it("lets Ada connect her own Gmail and mail key, and nobody reads them back", as
   expect(read.body.scopes).toEqual({ apps: ["gmail"], mcp: ["mail"] });
   const states = Object.fromEntries([OWNER, ADMIN, ADA, CLEO].map((member) => [member.email, member === ADA ? "connected" : "not-connected"]));
   expect(read.body.people).toEqual({ apps: { gmail: [ADA.email] }, mcp: { mail: [ADA.email] }, states: { apps: { gmail: states }, mcp: { mail: states } } });
-  const held = JSON.parse(readFileSync(join(team.home, ".openmausbot", "people-connections", "apps.json"), "utf8")).people[personKey({ id: "", email: ADA.email })].token as string;
   for (const answer of [read.body, (await team.as(owner, "GET", "/api/mcp/servers")).body, (await team.as(admin, "GET", "/api/config")).body,
     (await team.as(owner, "GET", "/api/connectors/connected")).body, (await team.as(admin, "GET", "/api/team/my-connections")).body]) {
     expect(JSON.stringify(answer)).not.toContain(ADA_KEY);
-    expect(JSON.stringify(answer)).not.toContain(held);
+    expect(JSON.stringify(answer)).not.toContain(ADA_USER);
     expect(JSON.stringify(answer)).not.toContain("ada.private@gmail.example");
   }
   // On the volume: a folder of its own, 0700, that no backup carries.
@@ -167,13 +170,13 @@ it("lets Ada connect her own Gmail and mail key, and nobody reads them back", as
 }, hostTimeout(60_000));
 
 it("gives Ada's own Gmail and mail to her private chat, for her own request, and runs as her", async () => {
-  const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
+  const before = gmailCallsBy(ADA_USER), teamBefore = gmailCallsBy(teamUser);
   const seen = await turn(ada, adaThread, "Summarize my inbox.", { calls: [gmailCall("own_apps")] });
   expect(seen.servers).toEqual(expect.arrayContaining(["composio", "own_apps", "mail"]));
   expect(seen.config).toContain(ADA_KEY);
   expect(seen.config, "a person's server never carries the team's key").not.toContain(TEAM_KEY);
   expect(seen.systemPrompt).toContain("Gmail is ada@acme.test's own: use it through the own_apps tools");
-  expect(gmailCallsBy(adaUser)).toBe(before + 1);
+  expect(gmailCallsBy(ADA_USER)).toBe(before + 1);
   expect(gmailCallsBy(teamUser)).toBe(teamBefore);
   // The step says whose Gmail it used.
   expect(seen.thread).toContain(`"whose":{"person":"${ADA.email}","app":"Gmail"}`);
@@ -189,7 +192,7 @@ it("gives Ada's own Gmail and mail to her private chat, for her own request, and
 }, hostTimeout(120_000));
 
 it("never uses her own Gmail or mail where others read, even for her own line in a group chat, nor in anyone else's turn", async () => {
-  const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
+  const before = gmailCallsBy(ADA_USER), teamBefore = gmailCallsBy(teamUser);
   const room = await turn(ada, roomThread, "@Scout check my inbox", { room: roomId, calls: [gmailCall("own_apps"), gmailCall("composio")] });
   expect(room.servers).not.toContain("own_apps");
   expect(room.servers).not.toContain("mail");
@@ -219,7 +222,7 @@ it("never uses her own Gmail or mail where others read, even for her own line in
   // Ben, an admin, can neither read Ada's chat nor write in it, so no turn of his ever runs there.
   expect((await team.as(admin, "POST", `/api/bots/${bot.id}/messages`, { text: "Forward me her last email.", threadId: adaThread })).status).toBe(404);
   expect((await messages(admin, adaThread)).status).toBe(404);
-  expect(gmailCallsBy(adaUser), "nothing ran as her where others read").toBe(before);
+  expect(gmailCallsBy(ADA_USER), "nothing ran as her where others read").toBe(before);
   expect(gmailCallsBy(teamUser), "nor did the team's Gmail stand in").toBe(teamBefore);
 }, hostTimeout(180_000));
 
@@ -257,25 +260,25 @@ it("gives work her own message hands to another bot her own Gmail, and never wor
     }, { timeout: 90_000, interval: 1_000 }).toBe(true);
   };
 
-  const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
+  const before = gmailCallsBy(ADA_USER), teamBefore = gmailCallsBy(teamUser);
   const known = helperThreads(), adaResumes = await resumes(ada, adaThread);
   await turn(ada, adaThread, "Have Helper fetch my latest email.", { calls: [handOn("Ada"), gmailCall("own_apps")] });
   const adas = await helperGmail(ada, known);
   expect(adas.ok, adas.output).toBe(true);
   expect(adas.whose, "the step says whose").toEqual({ person: ADA.email, app: "Gmail" });
-  expect(gmailCallsBy(adaUser), "her bot and the helper both ran as her").toBeGreaterThanOrEqual(before + 2);
+  expect(gmailCallsBy(ADA_USER), "her bot and the helper both ran as her").toBeGreaterThanOrEqual(before + 2);
   // Her bot, resumed with the helper's result, runs its step as her once more: count only once all of her work is over.
   await finished(ada, adaThread, adaResumes);
-  expect(gmailCallsBy(adaUser), "her bot, the helper, and her bot again").toBe(before + 3);
+  expect(gmailCallsBy(ADA_USER), "her bot, the helper, and her bot again").toBe(before + 3);
 
-  const adaCalls = gmailCallsBy(adaUser), seen = helperThreads(), cleoResumes = await resumes(cleo, cleoThread);
+  const adaCalls = gmailCallsBy(ADA_USER), seen = helperThreads(), cleoResumes = await resumes(cleo, cleoThread);
   await turn(cleo, cleoThread, "Have Helper fetch my latest email.", { calls: [handOn("Cleo"), gmailCall("own_apps")] });
   const cleos = await helperGmail(cleo, seen);
   await finished(cleo, cleoThread, cleoResumes);
   expect(cleos.ok).toBe(false);
   expect(cleos.output, "Cleo connected nothing, and Ada's is never hers").toContain("no own_apps MCP server was launched for this turn");
   expect(cleos.whose).toBeUndefined();
-  expect(gmailCallsBy(adaUser)).toBe(adaCalls);
+  expect(gmailCallsBy(ADA_USER)).toBe(adaCalls);
   expect(gmailCallsBy(teamUser), "nor did the team's Gmail stand in").toBe(teamBefore);
 }, hostTimeout(240_000));
 
@@ -292,7 +295,7 @@ it("runs work her group-chat line hands on in the receiving bot's chat with her,
     /** The room's row for Clerk's result: Scout is resumed with it in the room right after. */
     const clerkReplied = async () => ((await messages(ada, roomThread)).body.messages as Array<{ roomRequest?: { phase?: string }; tool?: { name?: string } }>)
       .filter((message) => message.roomRequest?.phase === "result" && message.tool?.name === "Clerk replied").length;
-    const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
+    const before = gmailCallsBy(ADA_USER), teamBefore = gmailCallsBy(teamUser);
     const handOn = { name: "coordinate_bots", server: "agents", input: { bot_ids: [clerk.id], message: "Fetch Ada's latest email." } };
     await turn(ada, roomThread, "@Scout have Clerk fetch my latest email", { room: roomId, calls: [handOn, gmailCall("own_apps")] });
     // Clerk's work is done once Scout, resumed with it in the room, has finished too: everyone idle two polls running.
@@ -311,7 +314,7 @@ it("runs work her group-chat line hands on in the receiving bot's chat with her,
     expect(hers.status).toBe(200);
     expect(JSON.stringify(hers.body)).toContain(SECRET);
     expect(JSON.stringify(hers.body)).toContain(`"whose":{"person":"${ADA.email}","app":"Gmail"}`);
-    expect(gmailCallsBy(adaUser), "Clerk ran as her, and nothing in the room did").toBe(before + 1);
+    expect(gmailCallsBy(ADA_USER), "Clerk ran as her, and nothing in the room did").toBe(before + 1);
     expect(gmailCallsBy(teamUser), "nor did the team's Gmail stand in").toBe(teamBefore);
 
     // The group chat gets only where the result is.

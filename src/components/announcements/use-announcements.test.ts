@@ -16,7 +16,6 @@ vi.mock("@/state/store", () => ({
     return f.state.config;
   }),
 }));
-vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 const { useAnnouncements } = await import("./use-announcements");
 const { forgetAnnouncementCards } = await import("@/lib/announcements");
 const { api } = await import("@/state/store");
@@ -44,9 +43,14 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = null; host?.remove(); vi.unstubAllGlobals(); });
 
-it("someone who used the app before has the dot for Teams alone, and opening Announcements clears it here and in their record", async () => {
+const NEWS = { id: "phone-app-2026-11", kind: "product", title: { en: "MausBot on your phone" }, body: "Chat with your bots anywhere.", primary: { label: "Read more", action: { open_url: "https://example.com/phone" } },
+  starts: "2026-11-12T00:00:00Z", ends: "2027-01-01T00:00:00Z" };
+
+it("someone who used the app before has the dot for a new card, never a Teams card, and opening Announcements clears it here and in their record", async () => {
+  f.cards = [NEWS];
   await mount();
-  expect(found.items[0]?.id).toBe(TEAMS_NOTICE);
+  expect(found.items.map(item => item.id)).toContain(NEWS.id);
+  expect(found.items.map(item => item.id)).not.toContain(TEAMS_NOTICE);
   expect(found.unread).toBe(true);
   await act(async () => { found.markRead(); await Promise.resolve(); });
   expect(found.unread).toBe(false);
@@ -57,8 +61,9 @@ it("someone who used the app before has the dot for Teams alone, and opening Ann
   expect(found.unread, "the place's record keeps it for their other devices").toBe(false);
 });
 
-it("no dot once the Teams popup was seen, nor before the session is known", async () => {
-  f.state = { ...f.state, config: config([TEAMS_NOTICE]) };
+it("no dot once Announcements was read after its newest item, nor before the session is known", async () => {
+  f.cards = [NEWS];
+  f.state = { ...f.state, config: config([`announcements-read-${Date.parse("2026-11-18T09:00:00Z")}`]) };
   await mount();
   expect(found.unread).toBe(false);
   await act(async () => root?.unmount());
@@ -68,11 +73,12 @@ it("no dot once the Teams popup was seen, nor before the session is known", asyn
   expect(found.unread, "waits for who is looking").toBe(false);
 });
 
-it("a Team Cloud's member: Teams is theirs, the dot too, and clearing it writes their own record", async () => {
+it("a Team Cloud's member: the dot is theirs, and clearing it writes their own record", async () => {
   f.session = { hosted: true, scopes: ["client"], team: { role: "member" } };
   f.state = { ...f.state, config: config([], { team: { id: "t", name: "Acme" }, cloudHome: true }) };
+  f.cards = [NEWS];
   await mount();
-  expect(found.items.map(item => item.id)).toEqual([TEAMS_NOTICE]);
+  expect(found.items.map(item => item.id)).toEqual([NEWS.id]);
   expect(found.unread).toBe(true);
   await act(async () => { found.markRead(); await Promise.resolve(); });
   expect(vi.mocked(api).mock.calls.some(([path]) => path === "/api/me/welcome")).toBe(true);

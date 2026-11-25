@@ -15,10 +15,10 @@ const { TeamsPopup, TEAMS_POPUP } = await import("./TeamsPopup");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
-const onStep = vi.fn(), onStart = vi.fn(), onDone = vi.fn();
+const onStart = vi.fn(), onDone = vi.fn();
 async function show(action: TeamsAction) {
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(TeamsPopup, { action, onStep, onStart, onDone })); });
+  await act(async () => { root!.render(createElement(TeamsPopup, { action, onStart, onDone })); });
   return document.querySelector<HTMLElement>(TEAMS_POPUP)!;
 }
 const key = async (name: string, shiftKey = false) => {
@@ -35,7 +35,7 @@ afterEach(async () => { await act(async () => root?.unmount()); root = null; hos
 
 describe("the Teams popup", () => {
   it("each audience has its own buttons: invite for a team's admins, Got it for its members, Start a team and Not now for everyone else", async () => {
-    let popup = await show({ kind: "start", inApp: true, url: "https://cloud.example/pro/buy" });
+    let popup = await show({ kind: "start" });
     expect(popup.getAttribute("role")).toBe("dialog");
     expect(popup.textContent).toContain("MausBot is better with your team");
     expect(popup.textContent).toContain("$40 a month for 2 people, $20 for each extra person.");
@@ -43,7 +43,6 @@ describe("the Teams popup", () => {
     expect(document.activeElement?.textContent, "focus starts at its main button").toBe("Start a team");
     await act(async () => { (popup.querySelector("[data-primary] button") as HTMLElement).click(); });
     expect(onStart).toHaveBeenCalled();
-    expect(onStep.mock.calls.map(([step]) => step)).toEqual(["seen", "start_team"]);
     expect(onDone).toHaveBeenCalledTimes(1);
     await act(async () => root?.unmount()); root = null;
 
@@ -55,18 +54,17 @@ describe("the Teams popup", () => {
   });
 
   it("links every audience to the website's Team plans", async () => {
-    for (const action of [{ kind: "start", inApp: false, url: "https://cloud.example/pro/buy" }, { kind: "got-it" }, { kind: "invite", url: "https://admin.example/people" }] as TeamsAction[]) {
+    for (const action of [{ kind: "start" }, { kind: "got-it" }, { kind: "invite", url: "https://admin.example/people" }] as TeamsAction[]) {
       const popup = await show(action);
       const link = [...popup.querySelectorAll("button")].find(button => button.textContent === "See Team plans");
       await act(async () => { link!.click(); });
       expect(opened.at(-1), action.kind).toBe("https://www.openmausbot.com/pricing#teams");
-      expect(onStep, action.kind).toHaveBeenLastCalledWith("see_team_plans");
       await act(async () => root?.unmount()); root = null;
     }
   });
 
   it("Escape closes it, and Tab keeps focus inside", async () => {
-    const popup = await show({ kind: "start", inApp: false, url: "https://cloud.example/pro/buy" });
+    const popup = await show({ kind: "start" });
     const list = [...popup.querySelectorAll<HTMLElement>("button")];
     list.at(-1)!.focus();
     await key("Tab");
@@ -74,7 +72,6 @@ describe("the Teams popup", () => {
     await key("Tab", true);
     expect(document.activeElement).toBe(list.at(-1));
     await key("Escape");
-    expect(onStep).toHaveBeenLastCalledWith("close");
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 

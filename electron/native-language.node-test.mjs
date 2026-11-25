@@ -24,7 +24,7 @@ test("main's Cloud account factory keeps the same client in the current app lang
     createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient,
   });
   const client = createClient({
-    store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0",
+    store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0", origin: "http://127.0.0.1:9", fixture: true,
     fetch: () => assert.fail("unexpected Cloud request"),
   });
   await assert.rejects(client.pairHome(), { message: "My Cloud is not ready to connect yet." });

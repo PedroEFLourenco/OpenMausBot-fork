@@ -1,12 +1,9 @@
 // A real Team Cloud (OMB_CLOUD_ROLE=team) whose admin saved the team's own Composio project key: a loopback project
-// stands in for Composio (OMB_COMPOSIO_API), and the managed connected-apps service is a loopback address that records
-// whatever reaches it. Ada's own Gmail is her own Composio user in the team's project, used only by her own request in
-// her private chat, and removed from the project when she leaves; the service hears nothing. The engine is the
-// synthetic Claude CLI, calling the connected-apps bridges it was launched with.
+// stands in for Composio (OMB_COMPOSIO_API). Ada's own Gmail is her own Composio user in the team's project, used only
+// by her own request in her private chat, and removed from the project when she leaves. The engine is the synthetic
+// Claude CLI, calling the connected-apps bridges it was launched with.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -26,17 +23,14 @@ const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_D
 process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";`;
 
 let fx: CloudSendFixture, team: CloudTeamFixture, project: FakeComposioProject;
-let service: Server, serviceRequests: string[] = [];
 let owner = "", ada = "", cleo = "";
 let bot: { id: string };
 let adaThread = "", cleoThread = "", adaAccount = "";
 
 beforeAll(async () => {
   project = await startFakeComposioProject(KEY);
-  service = createServer((req, res) => { serviceRequests.push(`${req.method} ${req.url}`); res.writeHead(503); res.end(); });
-  await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
   fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, team: { id: TEAM_ID, name: "Acme", engine: ENGINE, env: {
-    OMB_BOT_BOX: "0", COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api, OMB_COMPOSIO_BROKER_URL: `http://127.0.0.1:${(service.address() as AddressInfo).port}`,
+    OMB_BOT_BOX: "0", COMPOSIO_API_KEY: KEY, OMB_COMPOSIO_API: project.api,
   } } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
@@ -53,8 +47,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await fx?.close();
   await project?.close();
-  service?.closeAllConnections();
-  await new Promise<void>((resolve) => service.close(() => resolve()));
 });
 
 const scriptToolCalls = (calls: unknown[] | null) => {
@@ -109,10 +101,9 @@ it("runs her Gmail only for her own request in her own chat, as her", async () =
   expect(project.toolCalls.filter((call) => call.slugs.includes("GMAIL_FETCH_EMAILS")).map((call) => call.user), "the team's own bridge never ran a person's app").toEqual([ADA_USER]);
 }, hostTimeout(180_000));
 
-it("removes her connections from the team's project when she leaves, and never spoke to the managed service", async () => {
+it("removes her connections from the team's project when she leaves", async () => {
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: ADA.email });
   expect(left.status, JSON.stringify(left.body)).toBe(200);
   expect(project.accounts.map((account) => account.id)).not.toContain(adaAccount);
   expect(project.requests.every((request) => request.apiKey === KEY)).toBe(true);
-  expect(serviceRequests).toEqual([]);
 }, hostTimeout(60_000));

@@ -177,7 +177,7 @@ describe("X research credential", () => {
 
   it("ignores other messages and refuses a malformed one without changing what it holds", () => {
     applyIncludedXMessage({ type: "openmausbot:included-x", access: { url: RELAY_X, token: desktopToken } });
-    expect(applyIncludedXMessage({ type: "openmausbot:managed-composio", access: null })).toBe(false);
+    expect(applyIncludedXMessage({ type: "openmausbot:other-service", access: null })).toBe(false);
     for (const access of [{ url: "http://cloud.example.test/api/cloud/services/x", token: desktopToken }, { url: RELAY_X, token: "" }, { url: "not a url", token: desktopToken },
       { url: RELAY_X, token: "x".repeat(300) }, "nope"]) {
       expect(() => applyIncludedXMessage({ type: "openmausbot:included-x", access }), JSON.stringify(access)).toThrow();

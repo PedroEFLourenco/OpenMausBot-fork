@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { APP_EVENTS_OFF } from "../app-triggers.ts";
 import { callTool, type ToolCallContext } from "./agents-call.ts";
 
 function context(answers: { api?: unknown; response?: { ok: boolean; status: number; body: Record<string, unknown> } } = {}) {
@@ -48,8 +49,8 @@ describe("app events in the trigger tools", () => {
     } }).context);
     expect(listed.text).toContain("GMAIL_NEW_GMAIL_MESSAGE");
     expect(listed.text).toContain("Not connected yet: Slack.");
-    const none = context({ api: { apps: [], notConnected: [], unavailable: "App events need OpenMausBot's connected apps." } });
-    expect((await callTool("list_trigger_events", {}, none.context)).text).toBe("App events need OpenMausBot's connected apps.");
+    const none = context({ api: { apps: [], notConnected: [], unavailable: APP_EVENTS_OFF } });
+    expect((await callTool("list_trigger_events", {}, none.context)).text).toBe(APP_EVENTS_OFF);
     expect(none.calls[0]!.path).toBe("/api/internal/trigger-events?fromBotId=scout&fromThreadId=thread-1");
   });
 

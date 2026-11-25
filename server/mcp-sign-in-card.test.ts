@@ -90,7 +90,6 @@ async function setup(options: { team?: boolean; origins?: string[]; lifetimeMs?:
       return [name, { type: "http", url: server.url, headers: server.headers } as McpServerSpec];
     })),
     isOwnerLive, onSettled,
-    brokerUrl: () => null,
     composio: { configured: () => false } as never,
   });
   const cards = createMcpSignInCards({

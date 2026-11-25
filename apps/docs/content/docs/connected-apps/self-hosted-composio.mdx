@@ -4,7 +4,7 @@ description: Configure project-key access, scoped permissions, and headless deve
 icon: KeyRound
 ---
 
-The simplest open-source setup is for each installation owner to create a Composio project and paste that project's key into MausBot. This avoids operating a shared credential broker and keeps usage attached to the user's own Composio account.
+Connected apps need a Composio project key on every installation: the desktop app, a server you run, and MausBot Cloud alike. Each installation owner creates a Composio project and pastes that project's key into MausBot, so usage stays with their own Composio account.
 
 ## Least-privilege scoped key
 
@@ -25,7 +25,3 @@ COMPOSIO_API_KEY=ak_your_project_key pnpm dev:server
 ```
 
 MausBot creates a stable random Composio user identifier and reuses the returned Session. It does not store raw Gmail, Slack, GitHub, or other provider tokens.
-
-## Managed broker
-
-The repository also contains a Cloudflare Worker broker for managed deployments. It returns the same account-aware inventory shape while keeping broker credentials out of the renderer. Use it only when you intentionally operate a hosted connection service; it is not required for ordinary self-hosting.

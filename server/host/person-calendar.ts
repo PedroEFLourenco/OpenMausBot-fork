@@ -2,10 +2,10 @@
 // Calendar connection, made when Google Calendar is an app each person connects for themselves; never the team's.
 // Security: only start and end times leave this module, never a title, a place, a description or who is invited.
 import { createConnectedReads, type CalendarEvent, type ConnectedReadDeps } from "../connected-reads.ts";
-import type { PersonAppsAccess } from "../team-connections.ts";
+import type { ProjectAccess } from "../team-connections.ts";
 import type { Busy } from "./representative.ts";
 
-export interface PersonCalendarDeps<Access = PersonAppsAccess> {
+export interface PersonCalendarDeps<Access = ProjectAccess> {
   /** The member's own connected-apps access while Google Calendar is each person's own here; null otherwise. */
   access(person: string): Access | null;
   connected(access: Access): Promise<boolean>;
@@ -26,7 +26,7 @@ export function busyTimes(events: readonly CalendarEvent[]): Busy[] {
   return merged;
 }
 
-export function createPersonCalendar<Access = PersonAppsAccess>(deps: PersonCalendarDeps<Access>) {
+export function createPersonCalendar<Access = ProjectAccess>(deps: PersonCalendarDeps<Access>) {
   return {
     /** Null when the person connected no calendar of their own. */
     async busy(person: string, fromMs: number, toMs: number): Promise<Busy[] | null> {

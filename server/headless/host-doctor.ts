@@ -7,7 +7,6 @@ import { arch, cpus, release, totalmem } from "node:os";
 import { dirname, posix, resolve } from "node:path";
 
 import { defaultDataDir, type DataHomes } from "../data-dir.ts";
-import { PRODUCTION_CLOUD_ORIGIN } from "../devs-report-send.ts";
 import { EXIT, flag, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 
@@ -40,8 +39,6 @@ export interface HostProbe {
   run(command: string, args: string[]): Promise<CommandResult>;
   /** Free bytes for an unprivileged user on the disk that holds `path` (or its nearest existing parent). */
   freeBytes(path: string): number | null;
-  /** This clock minus network time, in ms, or null when no time server answered. */
-  clockOffset(): Promise<number | null>;
   serverAnswers(port: number): Promise<boolean>;
 }
 
@@ -52,7 +49,6 @@ export interface HostOptions {
 }
 
 const GB = 1_000_000_000;
-const SIGNED_REQUEST_SKEW_S = 300;
 const NTP_FIX = "sudo timedatectl set-ntp true";
 
 const ok = (id: string, message: string): HostCheck => ({ id, status: "ok", message });
@@ -227,17 +223,10 @@ async function portChecks(probe: HostProbe, options: HostOptions): Promise<HostC
 }
 
 async function clockCheck(probe: HostProbe): Promise<HostCheck> {
-  const [offset, ntp] = await Promise.all([probe.clockOffset(), probe.run("timedatectl", ["show", "-p", "NTPSynchronized", "--value"])]);
+  const ntp = await probe.run("timedatectl", ["show", "-p", "NTPSynchronized", "--value"]);
   const synced = ntp.ok ? ntp.stdout.trim() === "yes" : null;
-  if (offset === null) {
-    return synced ? ok("clock", "Clock is kept synchronised (network time could not be reached to compare)")
-      : warn("clock", synced === false ? "Clock is not kept synchronised, and network time could not be reached" : "Could not check the clock", NTP_FIX);
-  }
-  const seconds = Math.abs(offset) / 1_000;
-  const off = seconds < 1.5 ? "within 1 s of network time" : `${Math.round(seconds)} s ${offset > 0 ? "ahead of" : "behind"} network time`;
-  if (seconds > SIGNED_REQUEST_SKEW_S) return fail("clock", `Clock is ${off}; signed requests allow ${SIGNED_REQUEST_SKEW_S} s`, NTP_FIX);
-  if (seconds > 30 || synced === false) return warn("clock", `Clock is ${off}${synced === false ? ", and not kept synchronised" : ""}`, NTP_FIX);
-  return ok("clock", `Clock is ${off} (signed requests allow ${SIGNED_REQUEST_SKEW_S} s)`);
+  return synced ? ok("clock", "Clock is kept synchronised")
+    : warn("clock", synced === false ? "Clock is not kept synchronised" : "Could not check the clock", NTP_FIX);
 }
 
 export async function checkHost(probe: HostProbe, options: HostOptions): Promise<HostCheck[]> {
@@ -285,18 +274,6 @@ export function systemProbe(): HostProbe {
       try {
         const stats = statfsSync(at);
         return Number(stats.bavail) * Number(stats.bsize);
-      } catch {
-        return null;
-      }
-    },
-    async clockOffset() {
-      try {
-        const before = Date.now();
-        const response = await fetch(PRODUCTION_CLOUD_ORIGIN, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5_000) });
-        const after = Date.now();
-        const date = Date.parse(response.headers.get("date") ?? "");
-        // An HTTP date is whole seconds: the server's clock was somewhere in the second after it.
-        return Number.isFinite(date) ? (before + after) / 2 - (date + 500) : null;
       } catch {
         return null;
       }

@@ -1,19 +1,11 @@
 import { useId, useState } from "react";
 import { Gift, Mail } from "lucide-react";
-import { track } from "@/lib/analytics";
 import { openEmailDraft } from "@/lib/app-links";
 import { BOAT_OFFER, boatClaimMailto, boatOfferRuns } from "@/lib/boat-offer";
 import { brandStatus } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { LinkButton, NoticeCard, NotNowButton, PRIMARY_BUTTON } from "./NoticeCard";
-
-export type BoatOfferAction = "get_boat" | "claim" | "not_now" | "close";
-type BoatOfferPlace = "card" | "settings";
-
-export function reportBoatOffer(action: BoatOfferAction | "shown", place: BoatOfferPlace) {
-  track("boat_offer", { action, place });
-}
 
 function BoatOfferWords() {
   return <>
@@ -37,13 +29,13 @@ function ClaimButton({ onOpened, className }: { onOpened?: () => void; className
   </div>;
 }
 
-export function BoatOfferCard({ onDone }: { onDone: (action: BoatOfferAction) => void }) {
-  return <NoticeCard titleId="boat-offer-title" notice="boat-offer" icon={Gift} title={t("boatOffer.title")} onDismiss={() => onDone("close")}>
+export function BoatOfferCard({ onDone }: { onDone: () => void }) {
+  return <NoticeCard titleId="boat-offer-title" notice="boat-offer" icon={Gift} title={t("boatOffer.title")} onDismiss={onDone}>
     <BoatOfferWords />
     <div className="mt-3 flex flex-col gap-2">
-      <LinkButton url={BOAT_OFFER.url} label={t("boatOffer.get")} showUrlOnError className={cn(PRIMARY_BUTTON, "w-full")} onOpened={() => onDone("get_boat")} />
-      <ClaimButton className="w-full" onOpened={() => onDone("claim")} />
-      <NotNowButton onClick={() => onDone("not_now")} />
+      <LinkButton url={BOAT_OFFER.url} label={t("boatOffer.get")} showUrlOnError className={cn(PRIMARY_BUTTON, "w-full")} onOpened={onDone} />
+      <ClaimButton className="w-full" onOpened={onDone} />
+      <NotNowButton onClick={onDone} />
     </div>
   </NoticeCard>;
 }
@@ -59,10 +51,10 @@ export function BoatOfferPanel() {
         <p className="text-[13px] leading-[18px] text-ink-secondary">{t("boatOffer.body")}</p>
         <p data-boat-offer-yourself className="mt-1 text-[12px] leading-4 text-ink-secondary">{t("boatOffer.yourself")}</p>
       </div>
-      <LinkButton url={BOAT_OFFER.url} label={t("boatOffer.get")} showUrlOnError className="ui-button ui-button-md shrink-0 rounded-full" onOpened={() => reportBoatOffer("get_boat", "settings")} />
+      <LinkButton url={BOAT_OFFER.url} label={t("boatOffer.get")} showUrlOnError className="ui-button ui-button-md shrink-0 rounded-full" />
     </div>
     <div className="flex items-center justify-end">
-      <ClaimButton onOpened={() => reportBoatOffer("claim", "settings")} />
+      <ClaimButton />
     </div>
   </section>;
 }

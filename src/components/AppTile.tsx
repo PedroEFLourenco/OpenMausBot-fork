@@ -14,7 +14,6 @@ import {
   type ConnectorStatus,
 } from "@/lib/connector-status";
 import type { AppState, Bot } from "@/state/store";
-import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
 import { BotAvatar } from "./Avatar";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
 
@@ -41,7 +40,6 @@ export interface AppTileProps {
   busy: boolean;
   configured: boolean;
   inventoryPhase: ConnectorInventoryPhase;
-  mode: "managed" | "self-hosted" | "unavailable";
   policy: NonNullable<AppState["config"]>["managedPolicy"] | undefined;
   usedBy: readonly Bot[];
   /** The bots that may use only some of this app's tools. */
@@ -77,14 +75,13 @@ export function useTileActions(actions: AppTileActions): AppTileActions {
 }
 
 /** One app in the Apps panel. Props only and no hooks: it is rendered again only when something it shows changed. */
-export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy, configured, inventoryPhase, mode, policy, usedBy, limited, canChangeBots, actions }: AppTileProps) {
+export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy, configured, inventoryPhase, policy, usedBy, limited, canChangeBots, actions }: AppTileProps) {
   const { failed, pending, accounts, included, connected } = tileStanding(card, serviceStatus);
   const pendingAuthorization = pending && !failed ? pendingUrl : undefined;
   const authorizationUrl = reusableConnectionUrl(pendingAuthorization);
   const reconnect = pending ? undefined : accountToReconnect(serviceStatus);
   const addingAccount = aliasDraft !== null && !included;
-  const unavailableReason = policy?.apps && !policy.apps.allowAll && !policy.apps.allowlist.includes(card.slug) ? t("policy.managedBy", { organization: policy.organizationName })
-    : managedConnectorUnavailableReason(mode, card.slug) ? t("connectors.selfHostOnlyReason") : null;
+  const unavailableReason = policy?.apps && !policy.apps.allowAll && !policy.apps.allowlist.includes(card.slug) ? t("policy.managedBy", { organization: policy.organizationName }) : null;
   const usedByLabel = t("apps.usedBy", { names: usedBy.map((candidate) => candidate.name).join(", ") });
   const description = unavailableReason ?? (
     pending

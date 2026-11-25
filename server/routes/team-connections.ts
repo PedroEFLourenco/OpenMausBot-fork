@@ -80,7 +80,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       const apps = deps.host.personApps();
       const access = deps.host.people.appsAccess(person);
-      const states = access && apps.length ? await deps.composio.connectedServices(...deps.host.via(access)).catch(() => null) : null;
+      const states = access && apps.length ? await deps.composio.connectedServices(deps.host.via(access)).catch(() => null) : null;
       const again = apps.length > 0 && deps.host.people.appsElsewhere(person);
       return json(res, 200, {
         team: { id: team.id, name: team.name },
@@ -117,8 +117,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         try {
           const access = await deps.host.people.ensureAppsAccess(person, email);
           if (!access) return json(res, 503, { error: "Connected apps aren't available on this Cloud right now. Try again in a minute." });
-          const [asThem, installation] = deps.host.via(access);
-          const started = await deps.composio.authorizeService(asThem, slug, null, installation);
+          const started = await deps.composio.authorizeService(deps.host.via(access), slug, null);
           deps.host.people.appConnecting(person, slug);
           return json(res, 200, started);
         } catch (error) {
@@ -128,7 +127,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
       }
       if (!app[2] && method === "DELETE") {
         const access = deps.host.people.appsAccess(person);
-        if (access) { const [asThem, installation] = deps.host.via(access); await deps.composio.removeService(asThem, slug, installation); }
+        if (access) await deps.composio.removeService(deps.host.via(access), slug);
         return json(res, 200, { ok: true });
       }
       return json(res, 405, { error: "method not allowed" });

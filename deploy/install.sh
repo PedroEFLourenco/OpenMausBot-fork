@@ -5,7 +5,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh | sudo sh -s -- --domain maus.example.com
 #   ... | sudo sh -s -- --check --domain maus.example.com    only checks the server; changes nothing
 #   ... | sudo sh -s -- --uninstall                          stops the server; keeps your data
-#   ... | sudo sh -s -- --domain maus.example.com <code>     also connects the server to MausBot with a one-time code
+#   ... | sudo MAUSBOT_ADMIN_URL=https://<admin> sh -s -- --domain maus.example.com <code>
+#                                                            also connects the server to that MausBot Admin with a one-time code
 #
 # Nothing runs until the last line calls main, so a download that is cut off part-way runs nothing. It sends no
 # telemetry. The addresses it contacts are the ones the checks name: the image registries, Let's Encrypt, GitHub's
@@ -17,7 +18,7 @@ settings() {
   INSTALL_DIR="${OMB_INSTALL_DIR:-/opt/openmausbot}"
   IMAGE_REPO=milind-soni/openmausbot
   RELEASES_URL=https://api.github.com/repos/milind-soni/OpenMausBot/releases/latest
-  ADMIN_URL="${MAUSBOT_ADMIN_URL:-https://cloud.openmausbot.com}"
+  ADMIN_URL="${MAUSBOT_ADMIN_URL:-}"
   SCRIPT_URL=https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/install.sh
   # Where the files this installer places come from: this repository at the tag of the version it installs, and at
   # main when that tag does not have them. OMB_INSTALL_SOURCE names one copy to use instead (https://… or file:///…).
@@ -128,6 +129,12 @@ parse() {
   case "$CODE" in
     *[!A-Za-z0-9-]*) fail "That code doesn't look right. Copy the install command from MausBot again." ;;
   esac
+  if [ -n "$CODE" ]; then
+    case "$ADMIN_URL" in
+      https://?*) ;;
+      *) fail "A code needs the address of the MausBot Admin that gave it. Set MAUSBOT_ADMIN_URL=https://... and run this again." ;;
+    esac
+  fi
   case "$INSTALL_DIR" in
     /?*) ;;
     *) fail "--dir needs a full path, like /opt/openmausbot." ;;

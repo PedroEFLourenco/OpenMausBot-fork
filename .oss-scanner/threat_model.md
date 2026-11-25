@@ -33,9 +33,11 @@ Bots have tools:
 - a per-bot Chrome (agent-browser) whose traffic goes through an egress gate;
 - computer use: the local desktop, a local VM, and paid cloud computers;
 - MCP servers, both custom ones and the harness's own;
-- Composio connected apps, through `cloudflare/composio-broker/`;
-- routines (scheduled turns), rooms (several bots in one conversation),
-  webhooks and app-event triggers;
+- Composio connected apps, with the person's own Composio project key
+  (`server/composio.ts`);
+- routines (scheduled turns), rooms (several bots in one conversation) and
+  webhooks. App-event triggers are off: this build has no service that
+  collects app events;
 - file-based memory, saved website logins and 1Password;
 - a phone companion (`companion/`), reached over the LAN, Tailscale, or a
   managed Cloudflare tunnel (`cloudflare/control-plane/`,
@@ -111,7 +113,7 @@ Bots have tools:
    try to steer a bot (prompt injection):
    - web pages a bot opens;
    - search and tool results, MCP responses and Composio data;
-   - files, email, webhook and app-event payloads;
+   - files, email and webhook payloads;
    - messages from other bots in a room.
 
    The harness itself must not let such content get past the boundaries in
@@ -138,10 +140,12 @@ Bots have tools:
     - Each Cloud customer has its own Fly app, volume and private network.
       Pairing on a home opens only for a request signed with that machine's
       secret (`/api/cloud/pairing`).
-    - The Cloudflare Workers `cloudflare/control-plane/` and
-      `cloudflare/composio-broker/` serve every installation. One
-      installation's credential must never read or act on another's
-      endpoints, tunnels, Composio sessions or trigger events.
+    - The Cloudflare Worker `cloudflare/control-plane/` serves every
+      installation. One installation's credential must never read or act on
+      another's endpoints or tunnels.
+    - On a Team Cloud, each member's own apps are their own Composio user in
+      the team's project. One member's turn must never reach another
+      member's Composio user.
 11. **Webhook ingress.**
     - Webhooks arrive on a separate listener (`OMB_WEBHOOK_PORT`;
       `server/webhook-ingress.ts`, `server/webhooks.ts`).
@@ -229,14 +233,13 @@ These are deliberate product decisions. Do not report them.
   - MCP OAuth discovery metadata (`server/mcp-oauth-discovery.ts`,
     `server/mcp-oauth.ts`);
   - skill and package imports (`server/skill-fetch.ts`);
-  - URLs inside connector, webhook and app-event payloads.
+  - URLs inside connector and webhook payloads.
 
   URLs the owner configured (custom MCP servers, provider base URLs) are
   trusted.
 - Cross-tenant access on hosted workspaces, fleet installations, Cloud homes,
-  or the two Workers.
-- Webhook or app-event authentication bypass, and replays that start bot
-  turns.
+  or the control-plane Worker.
+- Webhook authentication bypass, and replays that start bot turns.
 - A user-influenced string reaching a shell (`shell: true`, or a command
   string built for `cmd.exe`).
 
@@ -307,7 +310,6 @@ pnpm exec vitest run server/request-auth.test.ts server/request-auth.e2e.test.ts
 pnpm exec vitest run server/browser/egress/
 pnpm exec vitest run companion/
 pnpm exec vitest run server/webhooks.test.ts server/webhook-ingress.test.ts
-pnpm broker:test                                             # composio-broker Worker
 pnpm --filter @openmausbot/control-plane test                # control-plane Worker
 ```
 

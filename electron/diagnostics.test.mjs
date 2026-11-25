@@ -108,11 +108,11 @@ describe("buildDiagnosticsReport", () => {
 
   it("masks JSON credential fields and cookies in updater HTTP dumps", () => {
     const redacted = redactSecretsInLine([
-      '{"OMB_COMPOSIO_BROKER_TOKEN":"opaque-broker-value","password":"opaque-password-value"}',
+      '{"OMB_CLOUD_BOAT_TOKEN":"opaque-boat-value","password":"opaque-password-value"}',
       '{"Cookie":"session=private-cookie; tracking=private-tracker"}',
       "Cookie: session=private-session; tracking=private-tracking",
     ].join("\n"));
-    for (const secret of ["opaque-broker-value", "opaque-password-value", "private-cookie", "private-tracker", "private-session", "private-tracking"]) {
+    for (const secret of ["opaque-boat-value", "opaque-password-value", "private-cookie", "private-tracker", "private-session", "private-tracking"]) {
       expect(redacted).not.toContain(secret);
     }
   });

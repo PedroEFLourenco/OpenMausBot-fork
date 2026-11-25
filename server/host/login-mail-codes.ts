@@ -18,7 +18,7 @@ import type { EmailBot } from "../email/host.ts";
 import type { EmailAccount } from "../email/store.ts";
 import { waitForEmailCode, type CodeMailbox } from "../email-code.ts";
 import type { EmailCodeAnswer, EmailCodeAsk } from "../login-fill.ts";
-import { asPerson, type BrokerAccess, type PersonAppsAccess } from "../team-connections.ts";
+import { asPerson, type ProjectAccess } from "../team-connections.ts";
 import type { ConnectorCardAnswer } from "./connector-cards.ts";
 
 export const MAIL_CARD_FILE = "email-code-card.json";
@@ -41,7 +41,7 @@ export interface LoginMailCodesDeps {
   personApps(): readonly string[];
   /** The member this turn may use the own connections of, or null. */
   turnPerson(threadId: string, generation: string): string | null;
-  appsAccess(person: string): PersonAppsAccess | null;
+  appsAccess(person: string): ProjectAccess | null;
   appAllowed(slug: string): boolean;
   /** The IMAP mailboxes this bot may read. */
   imapAccounts(bot: Bot): readonly EmailAccount[];
@@ -93,15 +93,14 @@ export function createLoginMailCodes(deps: LoginMailCodesDeps) {
 
   async function appBoxes(bot: Bot, turn: Turn, app: MailApp): Promise<CodeMailbox[]> {
     let cfg = deps.cfg();
-    let access: BrokerAccess | undefined;
     if (deps.personApps().includes(app)) {
       const person = deps.turnPerson(turn.threadId, turn.generation);
       if (!person) return [];
       const own = deps.appsAccess(person);
       if (!own) return [];
-      [cfg, access] = asPerson(cfg, own);
+      cfg = asPerson(cfg, own);
     }
-    const state = (await deps.composio.connectedServices(cfg, access))[app];
+    const state = (await deps.composio.connectedServices(cfg))[app];
     if (!state?.connected) return [];
     const active = (state.accounts ?? []).filter((one) => /^active$/i.test(one.status));
     const allowed = accountLimit(bot.connectorScopes, app);
@@ -112,7 +111,7 @@ export function createLoginMailCodes(deps: LoginMailCodesDeps) {
     return accounts.map((account) => appBox(app, createConnectedReads({
       connected: async () => null,
       ...(account ? { accounts: async () => ({ [app]: account }) } : {}),
-      relay: (payload, session, signal) => deps.composio.relayMcp(cfg, payload as never, session, undefined, signal, access),
+      relay: (payload, session, signal) => deps.composio.relayMcp(cfg, payload as never, session, undefined, signal),
     }).session()));
   }
 

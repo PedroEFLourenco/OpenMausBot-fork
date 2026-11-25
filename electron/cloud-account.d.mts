@@ -256,10 +256,7 @@ export interface CloudPlanBridge {
   restartNow?(): Promise<"restarting" | "current" | "failed">;
 }
 
-export declare const CLOUD_ORIGIN: string;
-export declare const STAGING_CLOUD_ORIGIN: string;
 export declare function cloudTarget(env?: Record<string, string | undefined>): {
-  origin: string; staging: boolean;
   /** Under userData: the sign-in, saved servers, Files' folder, the Cloud's chosen name. */
   file: string; saved: string; places: string; environments: string; sync: string; look: string;
 };
@@ -268,8 +265,8 @@ export declare const UPGRADE_SOURCES: readonly string[];
 export declare const CLOUD_CANCEL_ANSWERS: readonly CloudCancelAnswer[];
 /** The survey as main sends it (trimmed; words without a reason as `other`), or null when it says nothing or isn't one. */
 export declare function cancelSurvey(input: unknown): { answer: CloudCancelAnswer; expected?: string; improve?: string } | null;
-export declare function checkoutDestination(value: unknown, options?: { fixture?: boolean; staging?: boolean }): string | null;
-export declare function cloudOrigin(value?: string, fixture?: boolean): string;
+export declare function checkoutDestination(value: unknown, options?: { fixture?: boolean }): string | null;
+export declare function cloudOrigin(value: string, fixture?: boolean): string;
 export interface CloudAccountStore {
   read(): Promise<unknown>;
   write(value: unknown): Promise<void>;
@@ -389,7 +386,7 @@ export declare function createCloudAccountClient(options: {
   platform: string;
   deviceName: string;
   appVersion?: string;
-  origin?: string;
+  origin: string;
   /** Enables HTTP loopback only for isolated fixtures. Production main never sets it. */
   fixture?: boolean;
   fetch?: typeof fetch;

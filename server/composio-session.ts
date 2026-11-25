@@ -50,7 +50,7 @@ interface SessionCreateRequest {
   auth_configs?: AuthConfigMap;
 }
 
-/** A user's own project key wins over the managed broker; "" means cleared, so the broker takes over again. */
+/** The person's own project key; "" means cleared. */
 export function projectApiKey(cfg: AppConfig): string | null {
   return cfg.composio?.apiKey?.trim() || null;
 }

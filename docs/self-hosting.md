@@ -455,7 +455,7 @@ address, if any; neither action changes DNS, the proxy, bots, conversations, or
 existing sessions. A different browser origin needs its own pairing, so keep
 your original tab open until the new one works. The setting does not change
 `OMB_WEBHOOK_PUBLIC_URL`, existing webhook URLs, or the desktop companion's
-managed connection. This feature is for self-hosted servers, not the desktop
+managed tunnel. This feature is for self-hosted servers, not the desktop
 app's managed phone endpoint.
 
 ## Docker (with HTTPS on your own domain)

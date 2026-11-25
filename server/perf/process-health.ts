@@ -161,7 +161,7 @@ const tallyLine = (count: ProcessTally) =>
   `${count.procs} processes, ${words(count.threads)} threads, ${words(count.zombies)} zombies, ${words(count.fds)} open files, ${words(count.pidsUsed)} against the limit; `
   + `engines ${Object.entries(count.engines).map(([kind, n]) => `${kind} ${n}`).join(", ") || "none"}, browser ${count.browser}, tool servers ${count.mcp}, commands ${count.shell}, other ${count.other}`;
 
-/** The same for people: a @devs report and the diagnostics text. */
+/** The same for people: the diagnostics text. */
 export function processHealthLines(health: ProcessHealth): string[] {
   const failed = Object.entries(health.since.spawnFailed).filter(([, n]) => n > 0).map(([code, n]) => `${code} ${n}`).join(", ") || "none";
   return [

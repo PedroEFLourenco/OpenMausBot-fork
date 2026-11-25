@@ -11,11 +11,12 @@ pnpm exec vitest run server/first-hour.e2e.test.ts
 ```
 
 It starts a real Cloud home (`OMB_CLOUD_ROLE=home`) in a temporary home with
-the fake Claude CLI, and the connected-apps service from
-`server/testing/broker-fake.ts`, which the Cloud registers with by itself as
-its plan includes it. The fake CLI answers by a marker in its prompt
-(`FAKE_CLAUDE_MARKER_REPLIES`) and makes the Composio calls written in a file
-(`FAKE_CLAUDE_TOOL_CALLS_FILE`). Nothing reaches Google, Composio or a model.
+the fake Claude CLI. The home uses the person's own Composio project:
+`COMPOSIO_API_KEY` and `OMB_COMPOSIO_API` point it at
+`server/testing/fake-composio-project.ts`. The fake CLI answers by a marker in
+its prompt (`FAKE_CLAUDE_MARKER_REPLIES`) and makes the Composio calls written
+in a file (`FAKE_CLAUDE_TOOL_CALLS_FILE`). Nothing reaches Google, Composio or
+a model.
 
 Expected:
 
@@ -29,7 +30,7 @@ Expected:
 - Gmail connected (the card's own status check): the first look runs as the
   Chief's turn in its chat, its prompt never stored as the person's message.
   Through the relay it reads and writes one reply draft; its send and delete
-  are refused, never reach the service, and are in the decision log
+  are refused, never reach Composio, and are in the decision log
   (`read-and-draft`). The card shows Connected, continuing.
 - Then, once each: "Every morning at 8 I'll send you a brief of what needs
   you.", and the phone card, whose button opens the app's own pairing
