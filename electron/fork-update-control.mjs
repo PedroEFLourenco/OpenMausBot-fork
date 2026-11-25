@@ -1,0 +1,115 @@
+// Starts and reads scripts/fork-update.mjs, and keeps its nightly launchd job in step with the fork's settings.
+// Used by server/routes/fork.ts and by the script itself.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { forkPaths, readForkSettings } from "./fork-build.mjs";
+
+export const NIGHTLY_LABEL = "com.openmausbot.fork-update";
+export const NIGHTLY_HOUR = 3;
+export const NIGHTLY_MINUTE = 30;
+
+export function nightlyPlistPath(home = homedir()) {
+  return join(home, "Library", "LaunchAgents", `${NIGHTLY_LABEL}.plist`);
+}
+
+function xml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function shellQuote(text) {
+  return `'${String(text).replace(/'/g, "'\\''")}'`;
+}
+
+/** The command a login shell runs, so node, pnpm and claude resolve as in the person's Terminal. */
+export function updateCommand(repo, action, dataDir) {
+  return `cd ${shellQuote(repo)} && OMB_DATA_DIR=${shellQuote(dataDir)} node scripts/fork-update.mjs ${action}`;
+}
+
+export function nightlyPlist(repo, dataDir) {
+  const log = forkPaths(dataDir).log;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${NIGHTLY_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/zsh</string><string>-lc</string><string>${xml(updateCommand(repo, "prepare --nightly", dataDir))}</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${NIGHTLY_HOUR}</integer><key>Minute</key><integer>${NIGHTLY_MINUTE}</integer></dict>
+  <key>StandardOutPath</key><string>${xml(log)}</string>
+  <key>StandardErrorPath</key><string>${xml(log)}</string>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+</dict>
+</plist>
+`;
+}
+
+/** Writes or removes the launchd job so it matches the settings. macOS only; returns what it did. */
+export function syncNightlyJob(dataDir, { home = homedir(), platform = process.platform, run = spawnSync } = {}) {
+  if (platform !== "darwin") return "unsupported";
+  const settings = readForkSettings(dataDir);
+  const plist = nightlyPlistPath(home);
+  const domain = `gui/${process.getuid?.() ?? 501}`;
+  const want = settings.updates.nightly && settings.updates.repo;
+  if (!want) {
+    if (!existsSync(plist)) return "off";
+    run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`], { stdio: "ignore" });
+    rmSync(plist, { force: true });
+    return "removed";
+  }
+  const text = nightlyPlist(settings.updates.repo, dataDir);
+  if (existsSync(plist) && readFileSync(plist, "utf8") === text) return "on";
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  mkdirSync(forkPaths(dataDir).updates, { recursive: true });
+  run("launchctl", ["bootout", `${domain}/${NIGHTLY_LABEL}`], { stdio: "ignore" });
+  writeFileSync(plist, text);
+  run("launchctl", ["bootstrap", domain, plist], { stdio: "ignore" });
+  return "installed";
+}
+
+export function readUpdateStatus(dataDir) {
+  const file = forkPaths(dataDir).status;
+  if (!existsSync(file)) return { state: "idle" };
+  let status;
+  try {
+    status = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return { state: "idle" };
+  }
+  if ((status.state === "running" || status.state === "installing") && !processAlive(status.pid)) {
+    return { ...status, state: "failed", message: "The update stopped before it finished; see the log." };
+  }
+  return status;
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+/** The end of the update log, for the Settings page. */
+export function readUpdateLog(dataDir, maxBytes = 20_000) {
+  const file = forkPaths(dataDir).log;
+  if (!existsSync(file)) return "";
+  const text = readFileSync(file, "utf8");
+  return text.length > maxBytes ? text.slice(-maxBytes) : text;
+}
+
+/** Runs the script in the background, outside the app's process tree, so installing can quit the app it runs from. */
+export function startUpdateAction(dataDir, action) {
+  const settings = readForkSettings(dataDir);
+  const repo = settings.updates.repo;
+  if (!repo || !existsSync(join(repo, "scripts", "fork-update.mjs"))) return { started: false, error: "The fork's source folder is not set. Build and install the app once with `pnpm fork:install` from the source folder." };
+  mkdirSync(forkPaths(dataDir).updates, { recursive: true });
+  const log = forkPaths(dataDir).log;
+  const child = spawn("/bin/zsh", ["-lc", `nohup ${updateCommand(repo, action, dataDir)} >> ${shellQuote(log)} 2>&1 &`], { detached: true, stdio: "ignore" });
+  child.unref();
+  return { started: true };
+}

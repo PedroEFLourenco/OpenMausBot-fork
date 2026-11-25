@@ -76,6 +76,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "posthog-js": fileURLToPath(new URL("./src/fork/no-analytics.ts", import.meta.url)),
+      "@/lib/analytics": fileURLToPath(new URL("./src/fork/no-analytics.ts", import.meta.url)),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },

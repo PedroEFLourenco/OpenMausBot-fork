@@ -1,0 +1,423 @@
+#!/usr/bin/env node
+// The fork's updater: merges the official source into fork/main, keeps the fork's privacy and token changes, checks
+// them, builds the macOS app and installs it.
+//
+//   node scripts/fork-update.mjs prepare [--nightly]   merge upstream, check, build, stage (no install)
+//   node scripts/fork-update.mjs build                 check and build fork/main as it is, stage it
+//   node scripts/fork-update.mjs install               install the staged build in /Applications and restart it
+//   node scripts/fork-update.mjs rollback              put the previous build back
+//   node scripts/fork-update.mjs setup                 record this checkout as the fork's source; sync the nightly job
+//   node scripts/fork-update.mjs status                print the last status
+//
+// Progress goes to ~/.openmausbot/fork-update/update.log; the state to status.json beside it.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
+import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
+import { readUpdateStatus, syncNightlyJob } from "../electron/fork-update-control.mjs";
+
+const SCRIPT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const APP_NAME = "OpenMausBot.app";
+const BUNDLE_ID = "com.openmausbot.app";
+const INSTALLED_APP = join("/Applications", APP_NAME);
+const UPDATE_BRANCH = "fork/update";
+const SIGNING_IDENTITY = "OpenMausBot Fork";
+const CLAUDE_TIMEOUT_MS = 60 * 60 * 1000;
+/** Tests that prove the fork's own guarantees: token use, the guards, the updater. */
+const KEY_TESTS = [
+  "scripts/testing/fork-privacy-guard.test.ts",
+  "scripts/testing/file-size-ratchet.test.ts",
+  "server/drivers/held-instructions.test.ts",
+  "server/drivers/claude.test.ts",
+  "server/checkpoints.test.ts",
+  "server/fork-egress-guard.test.ts",
+  "server/routes/fork.test.ts",
+];
+
+const dataDir = defaultDataDir();
+const paths = forkPaths(dataDir);
+mkdirSync(paths.updates, { recursive: true });
+
+function log(message) {
+  const line = `[${new Date().toISOString()}] ${message}\n`;
+  appendFileSync(paths.log, line);
+  if (process.stdout.isTTY) process.stdout.write(line);
+}
+
+function setStatus(patch, replace = false) {
+  const next = { ...(replace ? {} : readUpdateStatus(dataDir)), ...patch, pid: process.pid, updatedAt: new Date().toISOString() };
+  writeFileSync(paths.status, `${JSON.stringify(next, null, 2)}\n`);
+  return next;
+}
+
+class StepFailed extends Error {
+  constructor(step, message, extra = {}) {
+    super(message);
+    this.step = step;
+    this.extra = extra;
+  }
+}
+
+/** Runs a command; its output goes to the log. Returns the exit code, or throws when `ok` is required. */
+function run(command, args, { cwd, env, step, allowFail = false, capture = false, timeout } = {}) {
+  log(`$ ${[command, ...args].join(" ")}${cwd ? `   (in ${cwd})` : ""}`);
+  const fd = capture ? null : openSync(paths.log, "a");
+  try {
+    const result = spawnSync(command, args, {
+      cwd, env: { ...process.env, ...env }, timeout, maxBuffer: 64 * 1024 * 1024,
+      stdio: capture ? ["ignore", "pipe", "pipe"] : ["ignore", fd, fd], encoding: "utf8",
+    });
+    if (capture && (result.stderr ?? "").trim()) appendFileSync(paths.log, result.stderr);
+    if (result.status !== 0 && !allowFail) throw new StepFailed(step ?? command, `${command} ${args[0] ?? ""} failed (exit ${result.status ?? result.signal})`);
+    return { code: result.status ?? 1, stdout: result.stdout ?? "" };
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+const git = (cwd, args, options = {}) => run("git", args, { cwd, capture: true, ...options });
+
+function acquireLock() {
+  try {
+    mkdirSync(paths.lock);
+  } catch {
+    const owner = Number(readFileSync(join(paths.lock, "pid"), "utf8").trim() || 0);
+    let alive = false;
+    try {
+      if (owner) process.kill(owner, 0);
+      alive = owner > 0;
+    } catch {}
+    if (alive) {
+      log(`another update (pid ${owner}) is running; this one stops`);
+      process.exit(0);
+    }
+    rmSync(paths.lock, { recursive: true, force: true });
+    mkdirSync(paths.lock);
+  }
+  writeFileSync(join(paths.lock, "pid"), String(process.pid));
+  process.on("exit", () => rmSync(paths.lock, { recursive: true, force: true }));
+}
+
+function repoRoot() {
+  return readForkSettings(dataDir).updates.repo ?? SCRIPT_ROOT;
+}
+
+function hasClaude() {
+  return run("/bin/zsh", ["-lc", "command -v claude"], { capture: true, allowFail: true }).code === 0;
+}
+
+/** Headless Claude Code in the update worktree, with the fork's invariants as its brief. Edits only; no commits, no
+ * network tools, no pushes. */
+function askClaude(cwd, task) {
+  const prompt = [
+    "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
+    "rule in it. The fork's token-use change, its privacy removals, its network guard and its updater must survive;",
+    "upstream's other changes must be kept as upstream wrote them. Never re-add analytics, PostHog, cloud.openmausbot.com",
+    "calls, the Composio broker or @devs reports. Do not commit, push, fetch, install packages or change git history.",
+    "",
+    task,
+  ].join("\n");
+  const allowed = [
+    "Read", "Edit", "Write", "Grep", "Glob",
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
+    "Bash(pnpm typecheck:*)", "Bash(pnpm lint:*)", "Bash(pnpm i18n:check:*)", "Bash(pnpm exec vitest run:*)", "Bash(node --test:*)",
+  ].join(",");
+  const code = run("/bin/zsh", ["-lc", `claude -p ${JSON.stringify(prompt).replace(/\$/g, "\\$")} --permission-mode acceptEdits --allowedTools ${JSON.stringify(allowed)}`],
+    { cwd, allowFail: true, timeout: CLAUDE_TIMEOUT_MS }).code;
+  log(`Claude Code finished with exit ${code}`);
+  return code === 0;
+}
+
+function unmergedFiles(cwd) {
+  return git(cwd, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
+}
+
+function conflictMarkers(cwd) {
+  const found = git(cwd, ["grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"], { allowFail: true }).stdout;
+  return found.split("\n").filter(Boolean);
+}
+
+function ensureUpstream(repo) {
+  if (git(repo, ["remote", "get-url", "upstream"], { allowFail: true }).code !== 0) git(repo, ["remote", "add", "upstream", UPSTREAM_URL]);
+  git(repo, ["fetch", "--quiet", "upstream", "main"], { step: "fetch" });
+}
+
+/** A clean worktree on fork/update, starting at fork/main. */
+function prepareWorktree(repo) {
+  git(repo, ["worktree", "prune"], { allowFail: true });
+  if (existsSync(join(paths.work, ".git"))) {
+    git(paths.work, ["merge", "--abort"], { allowFail: true });
+    git(paths.work, ["reset", "--hard", "--quiet"], { allowFail: true });
+    git(paths.work, ["clean", "-fdq", "-e", "node_modules"], { allowFail: true });
+    git(paths.work, ["checkout", "--quiet", "-B", UPDATE_BRANCH, FORK_BRANCH], { step: "worktree" });
+  } else {
+    rmSync(paths.work, { recursive: true, force: true });
+    git(repo, ["worktree", "add", "--quiet", "-B", UPDATE_BRANCH, paths.work, FORK_BRANCH], { step: "worktree" });
+  }
+}
+
+function mergeUpstream(fixConflicts) {
+  const upstream = git(paths.work, ["rev-parse", "upstream/main"]).stdout.trim();
+  const merged = git(paths.work, ["merge", "--no-edit", "--no-ff", "-m", `Merge upstream ${upstream.slice(0, 9)} into the fork`, "upstream/main"], { allowFail: true });
+  if (merged.code === 0) return { fixedByClaude: false };
+  const conflicts = unmergedFiles(paths.work);
+  if (!conflicts.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
+  log(`conflicts in ${conflicts.length} files: ${conflicts.join(", ")}`);
+  setStatus({ step: "conflicts", conflicts });
+  if (!fixConflicts || !hasClaude()) {
+    git(paths.work, ["merge", "--abort"], { allowFail: true });
+    throw new StepFailed("conflicts", "The update has conflicts. Turn on conflict fixing, or merge by hand.", { state: "conflict", conflicts });
+  }
+  askClaude(paths.work, [
+    "A `git merge upstream/main` stopped with conflicts in these files:",
+    ...conflicts.map((file) => `- ${file}`),
+    "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
+    "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
+    "Run `pnpm typecheck` to check your work. Leave no conflict markers. Stage nothing; the updater commits.",
+  ].join("\n"));
+  const left = [...new Set([...unmergedFiles(paths.work).filter((file) => existsSync(join(paths.work, file)) && conflictMarkers(paths.work).includes(file)), ...conflictMarkers(paths.work)])];
+  if (left.length) {
+    git(paths.work, ["merge", "--abort"], { allowFail: true });
+    throw new StepFailed("conflicts", "Claude Code could not resolve every conflict.", { state: "conflict", conflicts: left });
+  }
+  git(paths.work, ["add", "-A"]);
+  git(paths.work, ["commit", "--no-edit", "--quiet"], { step: "merge" });
+  return { fixedByClaude: true };
+}
+
+async function newHosts(cwd) {
+  const { scanHosts } = await import(join(cwd, "scripts", "fork", "scan-hosts.mjs"));
+  const allowed = new Set([...APPROVED_HOSTS, ...readForkSettings(dataDir).egress.allowed]);
+  return [...scanHosts(cwd).keys()].filter((host) => !allowed.has(host) || isBlockedHost(host)).sort();
+}
+
+/** The checks every build must pass. Returns the name and output tail of the first that fails, or null. */
+function runChecks(cwd) {
+  const env = { CI: "1", FORK_APPROVED_HOSTS: readForkSettings(dataDir).egress.allowed.join(",") };
+  const checks = [
+    ["privacy guard", "pnpm", ["exec", "vitest", "run", "scripts/testing/fork-privacy-guard.test.ts"]],
+    ["typecheck", "pnpm", ["typecheck"]],
+    ["lint", "pnpm", ["lint"]],
+    ["translations", "pnpm", ["i18n:check"]],
+    ["key tests", "pnpm", ["exec", "vitest", "run", ...KEY_TESTS.filter((file) => existsSync(join(cwd, file)))]],
+    ["desktop tests", "/bin/zsh", ["-c", "node --test electron/fork-*.node-test.mjs"]],
+  ];
+  for (const [name, command, args] of checks) {
+    setStatus({ step: name });
+    const result = run(command, args, { cwd, env, allowFail: true, capture: true });
+    appendFileSync(paths.log, result.stdout.slice(-20_000));
+    if (result.code !== 0) return { name, output: result.stdout.slice(-6_000) };
+  }
+  return null;
+}
+
+function checkOrRepair(cwd, fixConflicts) {
+  const failed = runChecks(cwd);
+  if (!failed) return false;
+  log(`check failed: ${failed.name}`);
+  if (!fixConflicts || !hasClaude()) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
+  askClaude(cwd, [
+    `After merging upstream, the "${failed.name}" check fails. Its output ends with:`,
+    "```", failed.output, "```",
+    "Fix the cause without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
+    "If upstream added a new tracker, analytics or vendor cloud call, remove or stub it instead of approving it.",
+  ].join("\n"));
+  if (git(cwd, ["status", "--porcelain"]).stdout.trim()) {
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "--quiet", "-m", `Keep the fork's guarantees after the upstream merge (${failed.name})`]);
+  }
+  const again = runChecks(cwd);
+  if (again) throw new StepFailed(again.name, `The ${again.name} check still fails after Claude Code's fix; see the log.`);
+  return true;
+}
+
+function packageMacCommand(cwd) {
+  const scripts = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).scripts ?? {};
+  const original = scripts["package:mac"];
+  if (typeof original !== "string" || !original.includes("electron-builder --mac")) throw new StepFailed("build", "package.json has no package:mac script with electron-builder --mac");
+  const arch = process.arch === "arm64" ? "--arm64" : "--x64";
+  return original.replace("electron-builder --mac", `electron-builder --mac dir ${arch} -c.mac.identity=null -c.mac.notarize=false`);
+}
+
+function findBuiltApp(cwd) {
+  const release = join(cwd, "release");
+  if (!existsSync(release)) return null;
+  const found = readdirSync(release).map((dir) => join(release, dir, APP_NAME)).filter((app) => existsSync(app));
+  return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+}
+
+function sign(app) {
+  const identities = run("security", ["find-identity", "-p", "codesigning"], { capture: true, allowFail: true }).stdout;
+  const identity = identities.includes(`"${SIGNING_IDENTITY}"`) ? SIGNING_IDENTITY : "-";
+  if (identity === "-") log(`no "${SIGNING_IDENTITY}" certificate in the keychain: signing ad hoc (run scripts/fork/signing-cert.sh once to keep macOS permissions between updates)`);
+  run("codesign", ["--force", "--deep", "--sign", identity, app], { step: "sign" });
+  run("codesign", ["--verify", "--deep", "--strict", app], { step: "sign" });
+}
+
+function build(cwd) {
+  setStatus({ step: "install packages" });
+  run("pnpm", ["install", "--frozen-lockfile"], { cwd, env: { CI: "1" }, step: "install packages" });
+  return cwd;
+}
+
+function buildApp(cwd) {
+  setStatus({ step: "build" });
+  run("pnpm", ["exec", "/bin/zsh", "-c", packageMacCommand(cwd)], { cwd, env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }, step: "build" });
+  const app = findBuiltApp(cwd);
+  if (!app) throw new StepFailed("build", "The build finished but no OpenMausBot.app was found under release/.");
+  setStatus({ step: "sign" });
+  sign(app);
+  rmSync(paths.ready, { recursive: true, force: true });
+  mkdirSync(paths.ready, { recursive: true });
+  run("ditto", [app, join(paths.ready, APP_NAME)], { step: "stage" });
+  return join(paths.ready, APP_NAME);
+}
+
+async function prepare({ nightly }) {
+  const settings = readForkSettings(dataDir);
+  const repo = repoRoot();
+  setStatus({ state: "running", step: "fetch", startedAt: new Date().toISOString(), nightly }, true);
+  ensureUpstream(repo);
+  const upstream = git(repo, ["rev-parse", "upstream/main"]).stdout.trim();
+  const upstreamSubject = git(repo, ["log", "-1", "--format=%s", "upstream/main"]).stdout.trim();
+  if (git(repo, ["merge-base", "--is-ancestor", upstream, FORK_BRANCH], { allowFail: true }).code === 0) {
+    log(`fork/main already contains upstream ${upstream.slice(0, 9)}`);
+    return setStatus({ state: "current", step: undefined, upstream, upstreamSubject, finishedAt: new Date().toISOString() });
+  }
+  setStatus({ step: "merge", upstream, upstreamSubject });
+  prepareWorktree(repo);
+  const { fixedByClaude } = mergeUpstream(settings.updates.fixConflicts);
+  build(paths.work);
+  const hosts = await newHosts(paths.work);
+  if (hosts.length) {
+    log(`new outbound hosts need approval: ${hosts.join(", ")}`);
+    throw new StepFailed("new hosts", "The update names hosts the fork has not approved. Review them in Settings > Privacy and updates.", { state: "review", newHosts: hosts });
+  }
+  const repaired = checkOrRepair(paths.work, settings.updates.fixConflicts);
+  const appPath = buildApp(paths.work);
+  const merged = git(paths.work, ["rev-parse", "HEAD"]).stdout.trim();
+  const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
+  log(`ready: ${version} (${merged.slice(0, 9)}), staged at ${appPath}`);
+  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedByClaude: fixedByClaude || repaired, newHosts: [], finishedAt: new Date().toISOString() });
+}
+
+/** fork/main as it is, checked and built in the update worktree. */
+function buildCurrent() {
+  const repo = repoRoot();
+  setStatus({ state: "running", step: "worktree", startedAt: new Date().toISOString() }, true);
+  prepareWorktree(repo);
+  build(paths.work);
+  const failed = runChecks(paths.work);
+  if (failed) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
+  const appPath = buildApp(paths.work);
+  const merged = git(paths.work, ["rev-parse", "HEAD"]).stdout.trim();
+  const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
+  return setStatus({ state: "ready", step: undefined, merged, version, appPath, finishedAt: new Date().toISOString() });
+}
+
+function appRunning() {
+  return run("pgrep", ["-f", `${INSTALLED_APP}/Contents/MacOS/`], { capture: true, allowFail: true }).code === 0;
+}
+
+function waitUntil(test, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (test()) return true;
+    spawnSync("sleep", ["1"]);
+  }
+  return test();
+}
+
+function moveApp(from, to) {
+  rmSync(to, { recursive: true, force: true });
+  mkdirSync(dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+  } catch {
+    run("ditto", [from, to], { step: "install" });
+    rmSync(from, { recursive: true, force: true });
+  }
+}
+
+/** fork/main follows the installed build, so the next update starts from it. */
+function advanceForkBranch(merged) {
+  const repo = repoRoot();
+  const current = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim();
+  if (current !== FORK_BRANCH) {
+    git(repo, ["branch", "-f", FORK_BRANCH, merged]);
+    return "moved";
+  }
+  if (git(repo, ["status", "--porcelain", "--untracked-files=no"]).stdout.trim()) {
+    log(`${FORK_BRANCH} is checked out with uncommitted changes; run \`git merge --ff-only ${UPDATE_BRANCH}\` in ${repo} later`);
+    return "pending";
+  }
+  return git(repo, ["merge", "--ff-only", "--quiet", merged], { allowFail: true }).code === 0 ? "moved" : "pending";
+}
+
+function install() {
+  const status = readUpdateStatus(dataDir);
+  const staged = join(paths.ready, APP_NAME);
+  if (status.state !== "ready" || !existsSync(staged)) throw new StepFailed("install", "There is no prepared build to install.");
+  setStatus({ state: "installing", step: "quit app" });
+  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
+  if (!waitUntil(() => !appRunning(), 90_000)) {
+    run("pkill", ["-TERM", "-f", `${INSTALLED_APP}/Contents/MacOS/`], { allowFail: true, capture: true });
+    waitUntil(() => !appRunning(), 20_000);
+  }
+  setStatus({ step: "swap" });
+  if (existsSync(INSTALLED_APP)) moveApp(INSTALLED_APP, join(paths.previous, APP_NAME));
+  moveApp(staged, INSTALLED_APP);
+  const branch = status.merged ? advanceForkBranch(status.merged) : "unchanged";
+  setup();
+  setStatus({ state: "installed", step: undefined, branch, installedAt: new Date().toISOString() });
+  log(`installed ${status.version ?? ""} in ${INSTALLED_APP}`);
+  run("open", [INSTALLED_APP], { allowFail: true });
+}
+
+function rollback() {
+  const previous = join(paths.previous, APP_NAME);
+  if (!existsSync(previous)) throw new StepFailed("rollback", "There is no previous build to put back.");
+  setStatus({ state: "installing", step: "rollback" }, true);
+  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
+  waitUntil(() => !appRunning(), 90_000);
+  const failed = join(paths.updates, "rolled-back", APP_NAME);
+  if (existsSync(INSTALLED_APP)) moveApp(INSTALLED_APP, failed);
+  moveApp(previous, INSTALLED_APP);
+  setStatus({ state: "installed", step: undefined, message: "The previous build is back.", installedAt: new Date().toISOString() });
+  run("open", [INSTALLED_APP], { allowFail: true });
+}
+
+function setup() {
+  updateForkSettings({ updates: { repo: SCRIPT_ROOT } }, dataDir);
+  const nightly = syncNightlyJob(dataDir);
+  log(`fork source: ${SCRIPT_ROOT}; nightly job: ${nightly}`);
+}
+
+const [action = "status", ...flags] = process.argv.slice(2);
+const actions = {
+  prepare: () => prepare({ nightly: flags.includes("--nightly") }),
+  build: buildCurrent,
+  install,
+  rollback,
+  setup,
+  status: () => console.log(JSON.stringify(readUpdateStatus(dataDir), null, 2)),
+};
+if (!actions[action]) {
+  console.error(`Unknown action "${action}". Use one of: ${Object.keys(actions).join(", ")}.`);
+  process.exit(2);
+}
+if (action !== "status" && action !== "setup") acquireLock();
+if (!process.stdout.isTTY && action !== "status") log(`fork-update ${action} ${flags.join(" ")}`.trim());
+else if (action !== "status") console.log(`Progress: ${paths.log}`);
+try {
+  await actions[action]();
+} catch (error) {
+  const step = error instanceof StepFailed ? error.step : action;
+  const extra = error instanceof StepFailed ? error.extra : {};
+  log(`failed at ${step}: ${error instanceof Error ? error.message : String(error)}`);
+  setStatus({ state: "failed", step, message: error instanceof Error ? error.message : String(error), finishedAt: new Date().toISOString(), ...extra });
+  process.exitCode = 1;
+}

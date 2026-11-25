@@ -48,6 +48,13 @@ export function indicatorText({ clouds, using, bots = [], paused, pauseError, sc
 /** How long lending has to stay broken before a notification says so: a blip is no news. */
 const NOTICE_AFTER_MS = 10 * 60_000;
 
+/** Electron marks a `*Template.png` as a macOS template image, but resize() returns a copy without that mark. */
+function trayImage(nativeImage, iconPath) {
+  const image = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+  if (iconPath.endsWith("Template.png")) image.setTemplateImage(true);
+  return image;
+}
+
 export function createLendingIndicator({ Tray, Menu, nativeImage, iconPath, onPause, onResume, onActivity, onTerminal, onStartScreen = () => {}, onQuit = null, device = deviceWord(), t = nativeText.englishText.t, Notification = null, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let tray = null;
   let shown = null;
@@ -111,7 +118,7 @@ export function createLendingIndicator({ Tray, Menu, nativeImage, iconPath, onPa
       followProblems(next.problems);
       if (!next.clouds.length && !next.problems.length) { if (tray && !tray.isDestroyed()) tray.destroy(); tray = null; return; }
       if (!tray || tray.isDestroyed()) {
-        tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 }));
+        tray = new Tray(trayImage(nativeImage, iconPath));
         tray.on("click", () => tray?.popUpContextMenu?.());
       }
       draw(next);

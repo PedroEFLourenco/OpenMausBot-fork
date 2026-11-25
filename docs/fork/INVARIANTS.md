@@ -1,0 +1,47 @@
+# Fork invariants
+
+This fork takes every official update, but these rules always hold. `scripts/fork-update.mjs` gives this file to Claude
+Code when it resolves a merge conflict or a failed check. `scripts/testing/fork-privacy-guard.test.ts` checks most of
+them.
+
+## 1. No data leaves for the vendor or a tracker
+
+- Never add usage analytics: no PostHog (`posthog-js`, `posthog-node`), no `@/lib/analytics`, no `track(...)` events.
+  `vite.config.ts` points both names at `src/fork/no-analytics.ts`, a stub that does nothing.
+- Never call the vendor's hosted Cloud: `cloud.openmausbot.com`, `device.openmausbot.com` or `c-*.openmausbot.com`.
+  The Cloud sign-in, Cloud promotions and Cloud links stay removed.
+- Never restore the Composio broker (`cloudflare/composio-broker`, `*.milindsoni201.workers.dev`). Connected apps use
+  the person's own Composio key.
+- Never restore `@devs` bug reports or anything that sends logs, transcripts or summaries off this computer.
+- Kept on purpose: `accounts.openmausbot.com` (phone pairing), `admin.openmausbot.com` (organization defaults),
+  `relayn.openmausbot.com` (phone relay), docs and website links, the GitHub update check for server installs.
+- When upstream changes a file the fork deleted, keep it deleted. When the fork's code then needs part of it, take only
+  that part, without the analytics or Cloud calls.
+
+## 2. The network guard stays in place
+
+- `electron/main.mjs` calls `installDesktopEgressGuard(session.defaultSession, ...)`.
+- `server/index.ts` calls `installServerEgressGuard(DATA_DIR)` and registers `createForkRoutes(...)`.
+- `electron/fork-egress-policy.mjs` keeps its block list. Never add a host to `electron/fork-approved-hosts.json`
+  yourself: the person approves new hosts in Settings, and the update waits for them.
+
+## 3. The fork builds and updates itself
+
+- `electron/updater.mjs` keeps `if (!app.isPackaged || FORK_BUILD)`, so the official binary updater never replaces
+  this build.
+- `src/components/settings/pages/AppPages.tsx` keeps `<ForkSettings />` (Settings > General > Privacy and updates).
+
+## 4. Token use stays low
+
+- `server/drivers/claude.ts` keeps a live Claude CLI process when its system prompt changes, and sends only the changed
+  parts (`server/drivers/held-instructions.ts`: `heldStore`, `turnInstructions`, `keepKey`). A relaunch takes the
+  current prompt.
+- `server/drivers/claude.ts` must stay within its line limit in `scripts/testing/file-size-ratchet.test.ts`. Move new
+  code into `held-instructions.ts` or another module.
+- The warm summary books its cost from the fork's own base (`claude-cost-history.ts`, `forkCostBase`).
+- Checkpoints skip a folder that holds several repositories (`folderRefusal` in `server/checkpoints.ts`).
+
+## 5. Everything else follows upstream
+
+Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
+make an update pass.

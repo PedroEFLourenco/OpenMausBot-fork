@@ -1,0 +1,63 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { readForkSettings } from "../../electron/fork-build.mjs";
+import type { RequestAuth } from "../request-auth.ts";
+import { createForkRoutes } from "./fork.ts";
+import { PASS, type RouteContext } from "./table.ts";
+
+const owner: RequestAuth = { kind: "loopback", scopes: ["admin"] };
+const botShell: RequestAuth = { kind: "loopback", scopes: [], trust: "service" };
+let dir = "";
+
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-fork-routes-")); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+async function call(path: string, method: string, body?: unknown, auth = owner, desktop = true) {
+  const sent: { status?: number; body?: any } = {};
+  const ctx = {
+    req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://x${path}`), path, method, auth,
+    json: (_res: unknown, status: number, value: unknown) => { sent.status = status; sent.body = value; },
+    readBody: async () => body,
+  } as unknown as RouteContext;
+  const out = await createForkRoutes({ dataDir: dir, desktop })(ctx);
+  return out === PASS ? null : sent;
+}
+
+describe("fork routes", () => {
+  it("answer only on the desktop app, and only its owner", async () => {
+    expect(await call("/api/other", "GET")).toBeNull();
+    expect((await call("/api/fork", "GET", undefined, owner, false))?.status).toBe(404);
+    expect((await call("/api/fork", "GET", undefined, botShell))?.status).toBe(403);
+    const view = await call("/api/fork", "GET");
+    expect(view?.status).toBe(200);
+    expect(view?.body).toMatchObject({ build: true, effectiveMode: "log", update: { state: "idle" } });
+  });
+
+  it("change the guard mode and the update switches, never the source folder", async () => {
+    expect((await call("/api/fork/settings", "PUT", { egress: { mode: "block" }, updates: { fixConflicts: false } }))?.status).toBe(200);
+    expect(readForkSettings(dir)).toMatchObject({ egress: { mode: "block" }, updates: { fixConflicts: false } });
+    expect((await call("/api/fork/settings", "PUT", { updates: { repo: "/tmp/elsewhere" } }))?.status).toBe(400);
+    expect((await call("/api/fork/settings", "PUT", { egress: { mode: "everything" } }))?.status).toBe(400);
+    expect(readForkSettings(dir).updates.repo).toBeNull();
+  });
+
+  it("approve and remove a host, but never one on the block list", async () => {
+    expect((await call("/api/fork/hosts", "POST", { host: "MCP.MyCompany.dev", allow: true }))?.status).toBe(200);
+    expect(readForkSettings(dir).egress.allowed).toEqual(["mcp.mycompany.dev"]);
+    expect((await call("/api/fork/hosts", "POST", { host: "us.i.posthog.com", allow: true }))?.status).toBe(409);
+    expect((await call("/api/fork/hosts", "POST", { host: "not a host", allow: true }))?.status).toBe(400);
+    expect((await call("/api/fork/hosts", "POST", { host: "mcp.mycompany.dev", allow: false }))?.status).toBe(200);
+    expect(readForkSettings(dir).egress.allowed).toEqual([]);
+  });
+
+  it("install only a prepared update, and start nothing without the source folder", async () => {
+    expect((await call("/api/fork/update/install", "POST"))?.status).toBe(409);
+    const prepare = await call("/api/fork/update/prepare", "POST");
+    expect(prepare?.status).toBe(409);
+    expect(prepare?.body.error).toMatch(/source folder is not set/);
+  });
+});
