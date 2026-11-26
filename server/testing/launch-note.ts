@@ -33,7 +33,7 @@ export function effectiveInstructions(file: string, notes: ReadonlyMap<string, s
     if (body === PART_REMOVED) parts.delete(name);
     else parts.set(name, body);
   }
-  return [...parts.values()].join("\n\n");
+  return [...parts.values()].reduce((text, body) => !text || /^\s/.test(body) ? text + body : `${text}\n\n${body}`, "");
 }
 
 /** The text a user message carries, its text blocks joined. */

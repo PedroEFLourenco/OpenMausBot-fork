@@ -17,11 +17,19 @@ const settingsPatch = z.object({
 
 const hostChange = z.object({ host: z.string().max(253), allow: z.boolean() }).strict();
 
+const routinePatch = z.object({ model: z.string().min(1).max(200).nullable(), effort: z.string().min(1).max(40).optional() }).strict();
+
 export interface ForkRouteDeps {
   dataDir: string;
   /** Only the desktop app on this computer runs the updater; a server or a Cloud never does. */
   desktop: boolean;
   owner?(auth: RequestAuth): boolean;
+  /** Routine models (server/fork-handoffs.ts): every bot's, one bot's change, and whether its engine offers a choice. */
+  routines?: {
+    list(): Record<string, { model: string; effort?: string }>;
+    set(botId: string, choice: { model: string; effort?: string } | null): void;
+    offers(botId: string, model: string, effort?: string): boolean | "no-bot";
+  };
   /** A template's folder as the share host built it (server/share.ts files). */
   shareFiles?(id: string): { slug: string; files: Record<string, string | Uint8Array> };
 }
@@ -77,6 +85,20 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
       else allowed.delete(host);
       updateForkSettings({ egress: { allowed: [...allowed] } }, deps.dataDir);
       return json(res, 200, forkView(deps.dataDir));
+    }
+    if (path === "/api/fork/routines" && method === "GET") return json(res, 200, { routines: deps.routines?.list() ?? {} });
+    const routineBot = /^\/api\/fork\/bots\/([\w-]{1,128})\/routine$/.exec(path)?.[1];
+    if (routineBot && method === "PUT" && deps.routines) {
+      const parsed = routinePatch.safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "Send { model, effort? }, or { model: null } to clear it." });
+      const choice = parsed.data.model === null ? null : { model: parsed.data.model, ...(parsed.data.effort ? { effort: parsed.data.effort } : {}) };
+      if (choice) {
+        const offered = deps.routines.offers(routineBot, choice.model, choice.effort);
+        if (offered === "no-bot") return json(res, 404, { error: "That bot no longer exists." });
+        if (!offered) return json(res, 400, { error: "This bot's engine does not offer that model and effort." });
+      }
+      deps.routines.set(routineBot, choice);
+      return json(res, 200, { routines: deps.routines.list() });
     }
     const shared = /^\/api\/fork\/share\/([a-f0-9]{16})\/files$/.exec(path)?.[1];
     if (shared && method === "GET") {

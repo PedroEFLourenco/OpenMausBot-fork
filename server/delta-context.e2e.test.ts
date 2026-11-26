@@ -59,7 +59,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
         `if (mode) process.env[${JSON.stringify(name === "codex" ? "FAKE_CODEX_MODE" : "FAKE_CLAUDE_MODE")}] = mode;`,
         "let botId = null;",
         'try { for (const s of Object.values(JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {})) botId = s?.env?.OMB_BOT_ID ?? botId; } catch {}',
-        `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ botId, pid: process.pid, resume: after("--resume"), sessionId: after("--session-id"), mode: process.env.FAKE_CLAUDE_MODE ?? "happy" }) + "\\n");`,
+        `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ botId, pid: process.pid, resume: after("--resume"), sessionId: after("--session-id"), model: after("--model"), mode: process.env.FAKE_CLAUDE_MODE ?? "happy" }) + "\\n");`,
         `else if (argv[0] === "app-server") appendFileSync(${JSON.stringify(codexLaunchesPath)}, JSON.stringify({ botId: process.env.OMB_BOT_ID ?? null, pid: process.pid }) + "\\n");`,
         `if (botId) process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(join(dataDir, "consumed-"))} + botId + ".jsonl";`,
         // A warm Claude process ends once idle after its mode changed, like a CLI that exited, so the next turn launches under the new mode.
@@ -1390,3 +1390,20 @@ it("keeps today's fresh return on a Claude CLI that cannot refresh a resumed sys
   expect(count(returned, "OLD_CLI_RESULT")).toBe(1);
   expect(f.handed()).toBeUndefined();
 }, { env: { FAKE_CLAUDE_VERSION: "2.1.200" } }), hostTimeout(90_000));
+
+it("runs a routine hand-off on the teammate's routine model, and a deep one on its own model", () => fixture(async (f) => {
+  const models = (await f.cli("models")).instances.find((item: any) => item.instanceId === "claude").models.options.map((option: any) => option.id);
+  const [deep, routine] = [models[0], models.find((model: string) => model !== models[0])];
+  await f.cli("set-model", "--bot", f.lead.id, "--instance", "claude", "--model", deep);
+  writeFileSync(join(f.dataDir, "fork-bots.json"), JSON.stringify({ [f.lead.id]: { routine: { model: routine } } }));
+  const handOff = (key: string, depth: string) => ({ steps: [{ arguments: { bot_ids: [f.lead.id], request_key: key, message: `${key} work`, depth } }], reply: "Assigned", resumeReply: "Done" });
+  f.plan[f.lead.id] = { reply: "Finished" };
+  f.plan[f.chief.id] = handOff("ROUTINE_EDIT", "routine");
+  await f.send("Please have Engineering fix the typo.");
+  await f.wait();
+  expect(f.launches(f.lead.id).at(-1).model).toBe(routine);
+  f.plan[f.chief.id] = handOff("DEEP_DESIGN", "deep");
+  await f.send("Please have Engineering design the export.");
+  await f.wait();
+  expect(f.launches(f.lead.id).at(-1).model).toBe(deep);
+}), hostTimeout(90_000));

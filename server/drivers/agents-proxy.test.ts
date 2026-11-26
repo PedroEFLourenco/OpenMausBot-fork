@@ -646,6 +646,7 @@ describe("agents-proxy MCP surface", () => {
       "shared_computer",
       "list_room_targets",
       "coordinate_bots",
+      "ask_document",
       "assignment_status",
       "list_bots",
       "usage_limits",
@@ -707,7 +708,7 @@ describe("agents-proxy MCP surface", () => {
     expect(coordinate.description).toContain("Never target whoever assigned you this work or anyone above it");
     expect(coordinate.inputSchema.properties.reply.description).toContain("one-way notice");
     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
-    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files", "depth"]);
     expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new (its own history and run)") });
     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");

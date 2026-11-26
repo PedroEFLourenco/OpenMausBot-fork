@@ -173,7 +173,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
+    description: "The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged. Before you hand work on, find what the brief needs (goal, inputs, limits, done_when) yourself; if only the person can give something still missing, ask them in one short message listing exactly what, and wait.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string", description: "A teammate's name, preferred, or its id from list_bots; an id's first 8 characters or more work too." }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -187,7 +187,16 @@ const TOOL_DEFINITIONS = [
       done_when: { type: "string", maxLength: 1000, description: "What must be true to count as done; the teammate is held to it." },
       answers: { type: "string", description: "Only to answer a teammate's question: the assignment id its note names; message is the answer." },
       files: { type: "array", items: { type: "string" }, maxItems: 5, description: "Paths as for attach_file, 100 MB together: copied into each teammate's inbox. Files a teammate attaches with attach_file come back with its result." },
+      depth: { type: "string", enum: ["routine", "deep"], description: "routine: an edit, a format change, a re-render or a small follow-up; the teammate runs on its cheaper routine model. deep (default): new design, analysis or hard reasoning, or a routine result that fell short." },
     }, required: ["bot_ids", "message"] },
+  },
+  {
+    name: "ask_document",
+    description: "Ask your cheaper model about a long text file you will not edit (over about 300 lines): it answers with only the passages you need, quoted with line numbers. Open the exact lines yourself before you edit them, or when a detail decides something.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      path: { type: "string", description: "A text file in your folders, as for attach_file." },
+      question: { type: "string", maxLength: 2000, description: "What you need from the file: the facts, sections or passages." },
+    }, required: ["path", "question"] },
   },
   {
     name: "assignment_status",

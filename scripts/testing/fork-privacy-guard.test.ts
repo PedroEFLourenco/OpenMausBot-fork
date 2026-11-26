@@ -77,10 +77,23 @@ describe("the fork's privacy guarantees", () => {
     expect(read("electron/updater.mjs")).toMatch(/!app\.isPackaged \|\| FORK_BUILD/);
     expect(read("electron/main.mjs")).toMatch(/installDesktopEgressGuard\(session\.defaultSession/);
     expect(read("server/index.ts")).toMatch(/installServerEgressGuard\(DATA_DIR\)/);
-    expect(read("server/index.ts")).toMatch(/createForkRoutes\(\{ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: \(id\) => share\.host\.files\(id\) \}\)/);
+    expect(read("server/index.ts")).toMatch(/createForkRoutes\(\{ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: \(id\) => share\.host\.files\(id\), routines: /);
     expect(read("vite.config.ts")).toMatch(/"posthog-js": .*no-analytics/);
     expect(read("src/components/settings/pages/SettingsPageBody.tsx")).toMatch(/custom: CustomSettingsPage/);
     expect(read("src/components/settings/settings-index.ts")).toMatch(/id: "custom", owner: "app"/);
+  });
+
+  it("keeps routine and deep hand-offs, the reader and the economy rules wired in", () => {
+    expect(read("server/runtime/runtime.ts")).toMatch(/noteHandoffCreated\(node\.id\)/);
+    expect(read("server/index.ts")).toMatch(/const bot = withHandoffModel\(store\.projectBotForTask\(botId, threadId\), opts\?\.coordination\?\.id/);
+    expect(read("server/index.ts")).toMatch(/withHandoffDepth\(depth, \(\) => handoffFiles\.coordinate\(/);
+    expect(read("server/index.ts")).toMatch(/reader: createForkReader\(/);
+    expect(read("server/routes/internal-tools.ts")).toMatch(/createReaderRoutes\(deps\.reader\)/);
+    expect(read("server/drivers/agents-catalog.ts")).toMatch(/name: "ask_document"/);
+    expect(read("server/drivers/agents-catalog.ts")).toMatch(/depth: \{ type: "string", enum: \["routine", "deep"\]/);
+    expect(read("server/drivers/agents-catalog.ts")).toMatch(/if only the person can give something still missing, ask them/);
+    expect(read("server/index.ts")).toMatch(/\$\{CONSENT_RULE\} \$\{WORK_ECONOMICALLY\}/);
+    expect(read("src/components/bot-settings/ModelSection.tsx")).toMatch(/<RoutineModelSetting bot=\{bot\} \/>/);
   });
 
   it("names the packaged app OpenMausBot+", () => {

@@ -119,6 +119,26 @@ the official app you had before the fork.
 
 An older version may refuse data that a newer one has already changed. If it does, roll forward again.
 
+## Routine and deep work
+
+Each bot has two levels of work. Set them in the bot's settings, under **Model**:
+
+- **Deep:** the model and effort above it, as before. New design, analysis and hard reasoning run here.
+- **Routine work:** a cheaper model and effort from the same engine, for edits, format changes, re-renders and small
+  follow-ups. An engine with only effort levels gets an effort choice alone. An engine with neither has no routine
+  setting.
+
+How the bots use them:
+
+- **The Chief picks the level** of each hand-off. If it does not pick one, the bot runs at deep.
+- **The Chief checks the brief first.** If something only you can give is missing, it asks you in one short message
+  and waits.
+- **Delegated work edits in place.** For a small change, a bot edits the file and checks only what changed. It does not
+  rebuild and re-verify the whole deliverable.
+- **ask_document** reads a long document a bot will not edit on its routine model (else the engine's own small model),
+  and returns only the passages asked for, quoted with line numbers. It works on any engine with a one-shot model
+  call. Its spend appears in the usage log.
+
 ## Export and import bots and departments
 
 Settings > **Custom settings** > **Export and import** saves one bot, or one department with all its bots, to a file

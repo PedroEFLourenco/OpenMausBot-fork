@@ -5,6 +5,7 @@ import { type Bot, type InstanceInfo } from "@/state/store";
 import { useBotEditor } from "./BotEditorContext";
 import { ProposalStatus } from "./ProposalStatus";
 import { CheckWorkSetting } from "./CheckWorkSetting";
+import { RoutineModelSetting } from "@/fork/RoutineModelSetting";
 import { ThreadModelsLine } from "../ThreadModelsLine";
 import { t } from "@/lib/i18n";
 import { Select } from "../Select";
@@ -49,6 +50,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
           </div>
         }
       />
+      {!draft && <RoutineModelSetting bot={bot} />}
       {!draft && <CheckWorkSetting bot={bot} />}
       {!draft && <FallbackChain bot={bot} onChange={(fallback) => dispatch({ type: "updateBot", botId: bot.id, patch: { fallback } })} />}
       {!draft && state.config?.cacheKeepWarm && (

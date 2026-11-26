@@ -1,4 +1,5 @@
 // The store is the only state: tick() is the only place work is admitted or dispatched, and no timer lives here.
+import { noteHandoffCreated } from "../fork-handoffs.ts";
 import { randomUUID } from "node:crypto";
 import { redactSecretsInText } from "../../shared/redact.ts";
 
@@ -267,7 +268,7 @@ export class Runtime {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
       if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); }
     });
-    this.touch(node, ...root ? [root] : []);
+    this.touch(node, ...root ? [root] : []); noteHandoffCreated(node.id);
     return { ok: true, assignment: node, duplicate: false };
   }
 

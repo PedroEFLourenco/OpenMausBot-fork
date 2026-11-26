@@ -16,6 +16,13 @@ let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-fork-routes-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+const routineStore: Record<string, { model: string; effort?: string }> = {};
+const routines = {
+  list: () => ({ ...routineStore }),
+  set: (botId: string, choice: { model: string; effort?: string } | null) => { if (choice) routineStore[botId] = choice; else delete routineStore[botId]; },
+  offers: (botId: string, model: string, effort?: string) => botId === "gone" ? "no-bot" as const : model.startsWith("claude-") && (!effort || ["low", "medium", "high"].includes(effort)),
+};
+
 async function call(path: string, method: string, body?: unknown, auth = owner, desktop = true) {
   const sent: { status?: number; body?: any } = {};
   const ctx = {
@@ -23,7 +30,7 @@ async function call(path: string, method: string, body?: unknown, auth = owner, 
     json: (_res: unknown, status: number, value: unknown) => { sent.status = status; sent.body = value; },
     readBody: async () => body,
   } as unknown as RouteContext;
-  const out = await createForkRoutes({ dataDir: dir, desktop })(ctx);
+  const out = await createForkRoutes({ dataDir: dir, desktop, routines })(ctx);
   return out === PASS ? null : sent;
 }
 
@@ -59,5 +66,15 @@ describe("fork routes", () => {
     const prepare = await call("/api/fork/update/prepare", "POST");
     expect(prepare?.status).toBe(409);
     expect(prepare?.body.error).toMatch(/source folder is not set/);
+  });
+
+  it("set a bot's routine model and effort only to what its engine offers", async () => {
+    expect((await call("/api/fork/bots/lead/routine", "PUT", { model: "claude-sonnet-5-5", effort: "medium" }))?.body.routines).toEqual({ lead: { model: "claude-sonnet-5-5", effort: "medium" } });
+    expect((await call("/api/fork/bots/lead/routine", "PUT", { model: "gpt-9" }))?.status).toBe(400);
+    expect((await call("/api/fork/bots/lead/routine", "PUT", { model: "claude-sonnet-5-5", effort: "ultra" }))?.status).toBe(400);
+    expect((await call("/api/fork/bots/gone/routine", "PUT", { model: "claude-sonnet-5-5" }))?.status).toBe(404);
+    expect((await call("/api/fork/bots/lead/routine", "PUT", { model: "claude-sonnet-5-5" }, botShell))?.status).toBe(403);
+    expect((await call("/api/fork/routines", "GET"))?.body.routines).toEqual({ lead: { model: "claude-sonnet-5-5", effort: "medium" } });
+    expect((await call("/api/fork/bots/lead/routine", "PUT", { model: null }))?.body.routines).toEqual({});
   });
 });

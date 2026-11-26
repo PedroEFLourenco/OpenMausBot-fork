@@ -43,14 +43,24 @@ them.
 - The warm summary books its cost from the fork's own base (`claude-cost-history.ts`, `forkCostBase`).
 - Checkpoints skip a folder that holds several repositories (`folderRefusal` in `server/checkpoints.ts`).
 
-## 5. Export and import stay local
+## 5. Routine and deep work
+
+- `server/fork-handoffs.ts` keeps each bot's routine model in `fork-bots.json`. `coordinate_bots` takes
+  `depth`; `server/runtime/runtime.ts` calls `noteHandoffCreated(node.id)`, and `beginTurn` in
+  `server/index.ts` runs `withHandoffModel(...)` so a routine hand-off runs on the routine model.
+- `ask_document` (`server/routes/fork-reader.ts`) reads only from the bot's own folders, on its routine model.
+- The `coordinate_bots` description tells the Chief to ask the person for what only they can give.
+- Delegated work carries `WORK_ECONOMICALLY` (`server/fork-prompts.ts`) in its instructions.
+- The bot's Model settings keep `<RoutineModelSetting />`.
+
+## 6. Export and import stay local
 
 - `src/fork/transfer.ts` and `src/fork/TransferSettings.tsx` export a bot or a department to one file and import it
   back, with no network. They build on `/api/share/export`, `/api/share/import` and `GET /api/fork/share/<id>/files`.
 - An export never carries keys, tokens, passwords or paths on this computer. An import applies permissions and turns
   on routines only when the person ticks those boxes.
 
-## 6. Everything else follows upstream
+## 7. Everything else follows upstream
 
 Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
 make an update pass.
