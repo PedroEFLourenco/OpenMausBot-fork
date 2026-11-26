@@ -1,3 +1,9 @@
 {
-  "hosts": []
+  "hosts": [
+    {
+      "host": "relay1.openmausbot.com",
+      "heldAt": "2026-11-26",
+      "upstream": "fcce0b6de"
+    }
+  ]
 }
