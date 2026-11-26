@@ -4,7 +4,7 @@ import type { CloudOffer } from "../../electron/cloud-home.mjs";
 import type { CloudListEntry } from "../../electron/cloud-list.mjs";
 
 import { setLocale } from "@/lib/i18n";
-import { WHATS_NEW_SOURCES, whatsNewAudience, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
+import { WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
 
 const DAY = 86_400_000, NOW = Date.UTC(2026, 10, 12);
 const OFFER: CloudOffer = { recommended: "pro", refundDays: 14, plans: [
@@ -98,5 +98,58 @@ describe("the funnel", () => {
   it("each slide has its own source tag, in the Admin's tag form", () => {
     expect(WHATS_NEW_SOURCES).toEqual({ pro: "app_whats_new_pro", team: "app_whats_new_team" });
     for (const tag of Object.values(WHATS_NEW_SOURCES)) expect(tag, "the Admin's tag form").toMatch(/^[a-z0-9_]{1,32}$/);
+  });
+});
+
+describe("the three slides: the new Cloud, Team and the sponsor's", () => {
+  const start = { kind: "start" as const };
+  const invite = { kind: "invite" as const, url: "https://cloud.openmausbot.com/team/t1/people?invite=1" };
+  const carousel = (extra: Partial<Parameters<typeof whatsNewCarousel>[0]> = {}) =>
+    whatsNewCarousel({ plans: whatsNewView({ status: "signed-out" }, OFFER), team: start, modelgo: true, addKey: true, ...extra });
+
+  it("no plan on this desktop: all three, in order, each with its plan's terms", () => {
+    const view = carousel() as WhatsNewView;
+    expect(view.slides).toEqual(["pro", "team", "modelgo"]);
+    expect(view.team).toEqual({ kind: "start" });
+    expect(view.plans).toEqual({ pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } });
+    expect(view.audience).toBe("none"); expect(view.addKey).toBe(true);
+  });
+
+  it("a plan of one's own: Team, in the app's own Add a Cloud, and the sponsor's", () => {
+    const view = carousel({ plans: whatsNewView(onPlan("pro"), OFFER) }) as WhatsNewView;
+    expect(view.slides).toEqual(["team", "modelgo"]); expect(view.team).toEqual({ kind: "start" }); expect(view.audience).toBe("own");
+  });
+
+  it("no plan slide on this page: Team at the listed price, and the sponsor's", () => {
+    const view = carousel({ plans: "none", staging: true }) as WhatsNewView;
+    expect(view.slides).toEqual(["team", "modelgo"]);
+    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $20 for each extra person." } });
+    expect(view.audience).toBe("other"); expect(view.staging).toBe(true);
+  });
+
+  it("a Team Cloud's Owner or Admin: Invite your team and the sponsor's, with no price", () => {
+    const view = carousel({ plans: "none", team: invite }) as WhatsNewView;
+    expect(view.slides).toEqual(["team", "modelgo"]); expect(view.team).toEqual(invite); expect(view.plans).toEqual({});
+  });
+
+  it("someone already in a team, or a Team Cloud's member, gets no Team slide; with no sponsor either, nothing at all", () => {
+    expect((carousel({ plans: "none", team: { kind: "got-it" } }) as WhatsNewView).slides).toEqual(["modelgo"]);
+    expect(carousel({ plans: "none", team: { kind: "got-it" }, modelgo: false })).toBe("none");
+    expect(carousel({ plans: "none", team: null, modelgo: false })).toBe("none");
+  });
+
+  it("where ModelGo may not be offered, no sponsor's slide; the plan slides stay", () => {
+    expect((carousel({ modelgo: false }) as WhatsNewView).slides).toEqual(["pro", "team"]);
+  });
+
+  it("an offer that sells no Team plan drops the Team slide; one not read keeps it at the listed price", () => {
+    const noTeam = { ...OFFER, plans: OFFER.plans.filter(plan => plan.tier !== "team") };
+    expect((carousel({ plans: whatsNewView(free, noTeam), teamSold: false }) as WhatsNewView).slides).toEqual(["pro", "modelgo"]);
+    expect((carousel({ plans: "none", teamSold: undefined }) as WhatsNewView).slides).toEqual(["team", "modelgo"]);
+    expect((carousel({ plans: "none", team: invite, teamSold: false }) as WhatsNewView).slides, "inviting needs no plan to sell").toEqual(["team", "modelgo"]);
+  });
+
+  it("waits while the plan slides are read", () => {
+    expect(carousel({ plans: "loading" })).toBe("loading");
   });
 });
