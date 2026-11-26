@@ -80,40 +80,58 @@ Talk to them like contacts. Watch them work. Approve what matters.
 
 > ⚠️ **No affiliation with any cryptocurrency.** OpenMausBot has no token. Any coin using the OpenMausBot, Maus, or SupaMaus name is not created, endorsed, or affiliated with this project or its maintainer. I have received no tokens, payment, or allocation from anyone, and I will not be endorsing any token.
 
-## This fork: build and install
+## OpenMausBot+: this fork, and how to install it
 
-This fork keeps every official update and adds these changes:
+**OpenMausBot+** is an unofficial, privacy-focused fork of OpenMausBot. It is not made or supported by the
+OpenMausBot developer. It keeps every official update and adds these changes:
 
 - Lower token use: a running Claude Code process gets only the parts of its instructions that changed.
+- Routine and deep work: each bot has a cheaper routine model, and the Chief of Staff sends edits and small follow-ups
+  there.
 - No usage analytics, no hosted Cloud, no Composio broker and no `@devs` reports.
 - A network guard that logs, then blocks, hosts that the reviewed source does not name.
-- Its own updater: it merges the official source, keeps these changes, checks them and builds the app on your Mac.
+- Its own updater: it merges the official source, keeps these changes, checks them and builds the app on your Mac,
+  with rollback to earlier builds.
 - Export and import of bots and departments as one local file.
 
-Do not install the official download: it replaces these changes. Build the app from this folder instead.
+There is no download: you build the app on your own Mac. Do not install the official download over it, because the
+official app replaces these changes.
 
 ### What you need
 
 - macOS with the Xcode command line tools (`xcode-select --install`).
 - Node.js 24 or later, and pnpm 10 (`corepack enable`).
-- This folder on the `fork/main` branch, with your changes committed. Only committed work goes into a build.
+- Git.
 - Optional: Claude Code, signed in, to fix update conflicts by itself.
 
 ### Install the first time
 
-1. Create the signing certificate, once. With it, macOS keeps your permissions between updates.
+1. Get the code. The fork lives on the `fork/main` branch, not on `main`.
+
+   ```bash
+   git clone -b fork/main https://github.com/PedroEFLourenco/OpenMausBot-fork.git
+   ```
+
+   ```bash
+   cd OpenMausBot-fork
+   ```
+
+   Run every later command in this folder. Keep it: the app updates itself from it. Only committed work goes into a
+   build.
+
+2. Create the signing certificate, once. With it, macOS keeps your permissions between updates.
 
    ```bash
    scripts/fork/signing-cert.sh
    ```
 
-2. Install the packages.
+3. Install the packages.
 
    ```bash
    pnpm install
    ```
 
-3. Build and install the app. The first build can take 30–60 minutes.
+4. Build and install the app. The first build can take 30–60 minutes.
 
    ```bash
    pnpm fork:install
@@ -122,7 +140,7 @@ Do not install the official download: it replaces these changes. Build the app f
    This command builds `fork/main` in `~/.openmausbot/fork-update/work` and runs the checks. Then it quits the
    running app, keeps it as an earlier version, installs `OpenMausBot+.app` in `/Applications` and opens it.
 
-4. When macOS asks, allow Screen Recording, Accessibility and the microphone again.
+5. When macOS asks, allow Screen Recording, Accessibility and the microphone.
 
 ### Install a build that is already prepared
 
