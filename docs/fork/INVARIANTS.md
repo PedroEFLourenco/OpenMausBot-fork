@@ -23,7 +23,10 @@ them.
 - `electron/main.mjs` calls `installDesktopEgressGuard(session.defaultSession, ...)`.
 - `server/index.ts` calls `installServerEgressGuard(DATA_DIR)` and registers `createForkRoutes(...)`.
 - `electron/fork-egress-policy.mjs` keeps its block list. Never add a host to `electron/fork-approved-hosts.json`
-  yourself: the person approves new hosts in Settings, and the update waits for them.
+  yourself, and never edit `electron/fork-held-hosts.json`: the updater holds each new upstream host there, the guard
+  blocks it, and only the person unblocks it in Settings.
+- With a held host blocked, the desktop app must still work: a feature that called it works without it, or fails
+  once and quietly. Code the desktop app never runs stays as upstream wrote it.
 
 ## 3. The fork builds and updates itself
 

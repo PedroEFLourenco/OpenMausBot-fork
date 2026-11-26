@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, stat
 import { isIP } from "node:net";
 import { join } from "node:path";
 import approvedFile from "./fork-approved-hosts.json" with { type: "json" };
+import heldFile from "./fork-held-hosts.json" with { type: "json" };
 import { effectiveEgressMode, forkPaths, readForkSettings } from "./fork-build.mjs";
 
 /** Trackers and the vendor's hosted services. Blocked in every mode except off; a person's approval does not lift it. */
@@ -16,6 +17,11 @@ export const BLOCKED_HOSTS = [
 
 /** Hosts the reviewed source named when the baseline was recorded (scripts/fork/scan-hosts.mjs --write). */
 export const APPROVED_HOSTS = Object.freeze([...approvedFile.hosts]);
+
+/** Hosts an official update started to name that the fork has not reviewed (scripts/fork-update.mjs records them).
+ * Blocked in every mode except off, until the person unblocks one in Settings > Custom settings. */
+export const HELD_HOSTS = Object.freeze(heldFile.hosts.map((entry) => Object.freeze({ ...entry })));
+export const HELD_HOST_NAMES = Object.freeze(HELD_HOSTS.map((entry) => entry.host));
 
 const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".ts.net"];
 const URL_HOST = /\b(?:https?|wss?):\/\/([a-z0-9.-]+)(?=[/:"'?#\s\\]|$)/gi;
@@ -82,12 +88,13 @@ export function hostsInDataFiles(dataDir) {
 }
 
 /** allow: the request goes ahead. reason says why, or why not. */
-export function decideHost(host, { mode, approved, derived }) {
+export function decideHost(host, { mode, approved, derived, held = [] }) {
   const name = normalizeHost(host);
   if (mode === "off") return { allow: true, reason: "off", host: name };
   if (isLocalHost(name)) return { allow: true, reason: "local", host: name };
   if (isBlockedHost(name)) return { allow: false, reason: "blocklist", host: name };
   const known = (list) => [...list].some((pattern) => patternMatches(pattern, name));
+  if (known(held)) return { allow: false, reason: "held", host: name };
   if (known(approved) || known(derived)) return { allow: true, reason: "approved", host: name };
   return { allow: mode !== "block", reason: "unknown", host: name };
 }
@@ -110,7 +117,7 @@ function trimLog(file) {
 export function createEgressPolicy({ dataDir, source, now = () => Date.now() }) {
   const paths = forkPaths(dataDir);
   let loadedAt = -Infinity;
-  let state = { mode: "log", approved: new Set(APPROVED_HOSTS), derived: new Set() };
+  let state = { mode: "log", approved: new Set(APPROVED_HOSTS), derived: new Set(), held: new Set(HELD_HOST_NAMES) };
   const logged = new Map();
   const refresh = () => {
     if (now() - loadedAt < REFRESH_MS) return state;
@@ -120,6 +127,7 @@ export function createEgressPolicy({ dataDir, source, now = () => Date.now() }) 
       mode: effectiveEgressMode(settings.egress, now()),
       approved: new Set([...APPROVED_HOSTS, ...settings.egress.allowed]),
       derived: hostsInDataFiles(dataDir),
+      held: new Set(HELD_HOST_NAMES.filter((name) => !settings.egress.allowed.includes(name))),
     };
     return state;
   };
@@ -144,7 +152,7 @@ export function createEgressPolicy({ dataDir, source, now = () => Date.now() }) 
         // Already a host name.
       }
       const decision = decideHost(host, refresh());
-      if (decision.reason === "unknown" || decision.reason === "blocklist") record(decision);
+      if (decision.reason === "unknown" || decision.reason === "blocklist" || decision.reason === "held") record(decision);
       return decision;
     },
     mode: () => refresh().mode,
@@ -165,11 +173,12 @@ export function readEgressLog(dataDir) {
       continue;
     }
     if (typeof entry.host !== "string") continue;
-    const seen = hosts.get(entry.host) ?? { host: entry.host, firstSeen: entry.at, lastSeen: entry.at, count: 0, blocked: false, blocklisted: false, sources: [] };
+    const seen = hosts.get(entry.host) ?? { host: entry.host, firstSeen: entry.at, lastSeen: entry.at, count: 0, blocked: false, blocklisted: false, held: false, sources: [] };
     seen.lastSeen = entry.at;
     seen.count += 1;
     seen.blocked = seen.blocked || entry.blocked === true;
     seen.blocklisted = seen.blocklisted || entry.reason === "blocklist";
+    seen.held = seen.held || entry.reason === "held";
     if (typeof entry.source === "string" && !seen.sources.includes(entry.source)) seen.sources.push(entry.source);
     hosts.set(entry.host, seen);
   }

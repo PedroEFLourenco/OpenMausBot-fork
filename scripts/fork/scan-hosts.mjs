@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const APPROVED_FILE = join(ROOT, "electron", "fork-approved-hosts.json");
+export const HELD_FILE = join(ROOT, "electron", "fork-held-hosts.json");
 const SOURCE_DIRS = ["server", "src", "shared", "electron", "companion", "enterprise"];
 const SOURCE_FILE = /\.(?:ts|tsx|mts|mjs|cjs|js)$/;
 const SKIPPED_FILE = /(?:\.test\.|\.node-test\.|\.spec\.|\.e2e\.|\.d\.ts$|\.d\.mts$)/;
@@ -49,7 +50,8 @@ export function scanHosts(root = ROOT) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const hosts = scanHosts();
-  const sorted = [...hosts.keys()].sort();
+  const held = new Set(JSON.parse(readFileSync(HELD_FILE, "utf8")).hosts.map((entry) => entry.host));
+  const sorted = [...hosts.keys()].filter((host) => !held.has(host)).sort();
   if (process.argv.includes("--write")) {
     writeFileSync(APPROVED_FILE, `${JSON.stringify({ hosts: sorted }, null, 2)}\n`);
     console.log(`recorded ${sorted.length} hosts in ${relative(ROOT, APPROVED_FILE)}`);

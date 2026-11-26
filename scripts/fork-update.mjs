@@ -194,10 +194,56 @@ function mergeUpstream(fixConflicts) {
   return { fixedByClaude: true };
 }
 
+const HELD_FILE = join("electron", "fork-held-hosts.json");
+
+function heldHosts(cwd) {
+  try {
+    return JSON.parse(readFileSync(join(cwd, HELD_FILE), "utf8")).hosts ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** Hosts the merged source names that nobody reviewed. A host on the block list is not one: the guard stops it anyway,
+ * and the privacy guard check has the code that calls it removed. */
 async function newHosts(cwd) {
   const { scanHosts } = await import(join(cwd, "scripts", "fork", "scan-hosts.mjs"));
-  const allowed = new Set([...APPROVED_HOSTS, ...readForkSettings(dataDir).egress.allowed]);
-  return [...scanHosts(cwd).keys()].filter((host) => !allowed.has(host) || isBlockedHost(host)).sort();
+  const known = new Set([...APPROVED_HOSTS, ...readForkSettings(dataDir).egress.allowed, ...heldHosts(cwd).map((entry) => entry.host)]);
+  return [...scanHosts(cwd).keys()].filter((host) => !known.has(host) && !isBlockedHost(host)).sort();
+}
+
+/** Records the hosts as held, so the guard blocks them until the person unblocks one, and commits the record. */
+function holdHosts(cwd, hosts, upstream) {
+  const heldAt = new Date().toISOString().slice(0, 10);
+  const entries = [...heldHosts(cwd), ...hosts.map((host) => ({ host, heldAt, upstream: upstream.slice(0, 9) }))];
+  writeFileSync(join(cwd, HELD_FILE), `${JSON.stringify({ hosts: entries.sort((a, b) => a.host.localeCompare(b.host)) }, null, 2)}\n`);
+  git(cwd, ["add", HELD_FILE]);
+  git(cwd, ["commit", "--quiet", "-m", `Hold new upstream hosts blocked: ${hosts.join(", ")}`]);
+  log(`held new outbound hosts (blocked until unblocked in Custom settings): ${hosts.join(", ")}`);
+}
+
+/** Claude Code makes the desktop app work with the held hosts blocked, where it calls them at all. */
+function keepWorkingWithout(cwd, hosts, fixConflicts) {
+  if (!fixConflicts || !hasClaude()) {
+    log("conflict fixing is off: the held hosts stay blocked with no code change");
+    return false;
+  }
+  setStatus({ step: "held hosts" });
+  askClaude(cwd, [
+    `The official source now names these hosts, which the fork has not reviewed: ${hosts.join(", ")}.`,
+    "They are recorded in electron/fork-held-hosts.json, and the fork's network guard refuses every request to them from",
+    "the desktop app and its server, in every guard mode except off.",
+    "Find each place the code reaches them (git grep each host). For each, decide whether the desktop app runs it.",
+    "Where it does, make the feature work without the host, or let it fail once and quietly: no retry loop, no error",
+    "banner, no lost data, nothing that blocks a conversation. Leave code that the desktop app never runs (hosted Cloud",
+    "homes, the relay and Cloudflare servers, tests) as upstream wrote it, so later merges stay clean.",
+    "Never add the hosts to electron/fork-approved-hosts.json and never edit electron/fork-held-hosts.json.",
+    "If nothing in the desktop app needs a change, change nothing.",
+  ].join("\n"));
+  if (!git(cwd, ["status", "--porcelain"]).stdout.trim()) return false;
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "--quiet", "-m", `Keep the app working without held hosts: ${hosts.join(", ")}`]);
+  return true;
 }
 
 /** The checks every build must pass. Returns the name and output tail of the first that fails, or null. */
@@ -305,16 +351,17 @@ async function prepare({ nightly }) {
   const { fixedByClaude } = mergeUpstream(settings.updates.fixConflicts);
   build(paths.work);
   const hosts = await newHosts(paths.work);
+  let adapted = false;
   if (hosts.length) {
-    log(`new outbound hosts need approval: ${hosts.join(", ")}`);
-    throw new StepFailed("new hosts", "The update names hosts the fork has not approved. Review them in Settings > Custom settings.", { state: "review", newHosts: hosts });
+    holdHosts(paths.work, hosts, upstream);
+    adapted = keepWorkingWithout(paths.work, hosts, settings.updates.fixConflicts);
   }
   const repaired = checkOrRepair(paths.work, settings.updates.fixConflicts);
   const appPath = buildApp(paths.work);
   const merged = git(paths.work, ["rev-parse", "HEAD"]).stdout.trim();
   const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
   log(`ready: ${version} (${merged.slice(0, 9)}), staged at ${appPath}`);
-  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedByClaude: fixedByClaude || repaired, newHosts: [], finishedAt: new Date().toISOString() });
+  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedByClaude: fixedByClaude || repaired || adapted, heldHosts: hosts, finishedAt: new Date().toISOString() });
 }
 
 /** fork/main as it is, checked and built in the update worktree. */

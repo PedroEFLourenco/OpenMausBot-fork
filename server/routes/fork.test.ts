@@ -2,12 +2,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readForkSettings } from "../../electron/fork-build.mjs";
 import type { RequestAuth } from "../request-auth.ts";
 import { createForkRoutes } from "./fork.ts";
 import { PASS, type RouteContext } from "./table.ts";
+
+vi.mock("../../electron/fork-egress-policy.mjs", async (original) => ({
+  ...(await original<object>()),
+  HELD_HOSTS: [{ host: "relay1.openmausbot.com", heldAt: "2026-11-26", upstream: "448582770" }],
+}));
 
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin"] };
 const botShell: RequestAuth = { kind: "loopback", scopes: [], trust: "service" };
@@ -59,6 +64,12 @@ describe("fork routes", () => {
     expect((await call("/api/fork/hosts", "POST", { host: "not a host", allow: true }))?.status).toBe(400);
     expect((await call("/api/fork/hosts", "POST", { host: "mcp.mycompany.dev", allow: false }))?.status).toBe(200);
     expect(readForkSettings(dir).egress.allowed).toEqual([]);
+  });
+
+  it("list the hosts an official update held, and unblock and block one again", async () => {
+    expect((await call("/api/fork", "GET"))?.body.held).toEqual([{ host: "relay1.openmausbot.com", heldAt: "2026-11-26", upstream: "448582770", unblocked: false }]);
+    expect((await call("/api/fork/hosts", "POST", { host: "relay1.openmausbot.com", allow: true }))?.body.held[0].unblocked).toBe(true);
+    expect((await call("/api/fork/hosts", "POST", { host: "relay1.openmausbot.com", allow: false }))?.body.held[0].unblocked).toBe(false);
   });
 
   it("install only a prepared update, and start nothing without the source folder", async () => {

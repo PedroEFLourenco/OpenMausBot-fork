@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { EGRESS_MODES, FORK_BUILD, effectiveEgressMode, readForkSettings, updateForkSettings, type EgressMode } from "../../electron/fork-build.mjs";
-import { APPROVED_HOSTS, BLOCKED_HOSTS, isBlockedHost, normalizeHost, readEgressLog } from "../../electron/fork-egress-policy.mjs";
+import { APPROVED_HOSTS, BLOCKED_HOSTS, HELD_HOSTS, isBlockedHost, normalizeHost, readEgressLog } from "../../electron/fork-egress-policy.mjs";
 import { listVersions, readInstalled, readUpdateLog, readUpdateStatus, startUpdateAction, syncNightlyJob, VERSION_ID } from "../../electron/fork-update-control.mjs";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -53,6 +53,7 @@ export function forkView(dataDir: string) {
     effectiveMode: effectiveEgressMode(settings.egress),
     approvedCount: APPROVED_HOSTS.length,
     blocklist: BLOCKED_HOSTS,
+    held: HELD_HOSTS.map((entry) => ({ ...entry, unblocked: settings.egress.allowed.includes(entry.host) })),
     hosts: readEgressLog(dataDir).map((entry) => ({ ...entry, allowed: settings.egress.allowed.includes(entry.host) })),
     update: readUpdateStatus(dataDir),
     installed: readInstalled(dataDir),

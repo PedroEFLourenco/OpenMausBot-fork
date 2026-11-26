@@ -85,8 +85,10 @@ pnpm fork:update
 node scripts/fork-update.mjs install
 ```
 
-When an update names a host that the fork has not reviewed, the update stops in the state *review*. The host shows in
-Settings. Approve it only if you trust it, then click **Check for updates** again.
+When an update names a host that the fork has not reviewed, the updater holds it: it records the host in
+`electron/fork-held-hosts.json`, and the guard blocks it in every mode except Off. With **Fix conflicts with Claude
+Code** on, Claude Code then makes the app work without the host, where the app calls it at all. The update goes on,
+and the host shows under **Network guard** with an **Unblock** button.
 
 ### If something goes wrong
 
@@ -182,6 +184,7 @@ Settings > **Custom settings** > **Network guard** has four modes:
 
 - Trackers and the vendor's Cloud stay blocked in every mode except Off. You cannot approve them.
 - Hosts you set up yourself (providers, MCP servers, webhooks in your settings) are allowed without approval.
+- Hosts an official update held stay blocked until you click **Unblock**. **Block again** undoes it.
 - **Hosts the guard saw** lists the hosts it logged or blocked, with an **Approve** button.
 - The guard covers the app's server and its own windows. It does not cover engine CLIs such as Claude Code, which talk
   to their own providers, or the bots' browser windows, which visit the sites you ask them to.

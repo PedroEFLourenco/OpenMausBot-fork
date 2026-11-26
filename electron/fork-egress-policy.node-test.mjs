@@ -34,6 +34,15 @@ test("decides by mode: unknown hosts pass in log mode and stop in block mode; th
   assert.equal(APPROVED_HOSTS.some((host) => isBlockedHost(host)), false);
 });
 
+test("a host an official update held stays blocked in log mode, and passes once the person unblocks it", () => {
+  const held = { mode: "log", approved: new Set(["api.anthropic.com"]), derived: new Set(), held: new Set(["relay1.openmausbot.com"]) };
+  assert.deepEqual(decideHost("relay1.openmausbot.com", held), { allow: false, reason: "held", host: "relay1.openmausbot.com" });
+  assert.equal(decideHost("relay1.openmausbot.com", { ...held, mode: "block" }).allow, false);
+  assert.equal(decideHost("relay1.openmausbot.com", { ...held, mode: "off" }).allow, true);
+  const unblocked = { ...held, approved: new Set([...held.approved, "relay1.openmausbot.com"]), held: new Set() };
+  assert.deepEqual(decideHost("relay1.openmausbot.com", unblocked), { allow: true, reason: "approved", host: "relay1.openmausbot.com" });
+});
+
 test("auto mode logs for a week from the first desktop start, then blocks", () => {
   const dir = scratch();
   try {

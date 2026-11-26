@@ -3,7 +3,7 @@
 // catalogs, so an upstream update never conflicts with them.
 import { useCallback, useEffect, useState } from "react";
 import type { EgressMode, ForkSettings as Settings } from "../../electron/fork-build.mjs";
-import type { EgressLogEntry } from "../../electron/fork-egress-policy.mjs";
+import type { EgressLogEntry, HeldHost } from "../../electron/fork-egress-policy.mjs";
 import type { ForkUpdateStatus, ForkVersion, InstalledBuild } from "../../electron/fork-update-control.mjs";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/SettingsPrimitives";
 import { Select } from "@/components/Select";
@@ -16,6 +16,7 @@ interface ForkView {
   effectiveMode: Exclude<EgressMode, "auto">;
   approvedCount: number;
   hosts: Array<EgressLogEntry & { allowed: boolean }>;
+  held: Array<HeldHost & { unblocked: boolean }>;
   update: ForkUpdateStatus;
   installed: InstalledBuild | null;
   versions: ForkVersion[];
@@ -34,7 +35,7 @@ const STATE_LABEL: Record<ForkUpdateStatus["state"], string> = {
   running: "Preparing an update…",
   current: "Up to date with the official source.",
   ready: "An update is built and ready to install.",
-  review: "The update calls new hosts. Approve them below, or skip this update.",
+  review: "An earlier update stopped at new hosts. Check for updates again: new hosts are now held blocked.",
   conflict: "The update has conflicts that were not fixed.",
   failed: "The last update attempt failed. See the log.",
   installing: "Installing…",
@@ -94,10 +95,12 @@ export function ForkSettings() {
 
   if (!view) return error ? <SettingsGroup label="Updates" block="fork-updates"><p className="px-4 text-[13px] text-ink-secondary">{error}</p></SettingsGroup> : null;
   const { settings, update } = view;
-  const seen = view.hosts.filter((entry) => !entry.allowed || entry.blocked).slice(0, 30);
+  const heldNames = new Set(view.held.map((entry) => entry.host));
+  const seen = view.hosts.filter((entry) => !heldNames.has(entry.host) && (!entry.allowed || entry.blocked)).slice(0, 30);
   const approve = (host: string, allow: boolean) => void send("/api/fork/hosts", "POST", { host, allow });
   const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
+    (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
     update.finishedAt && `Finished ${when(update.finishedAt)}.`].filter(Boolean).join(" ");
 
   return <>
@@ -110,11 +113,6 @@ export function ForkSettings() {
             : <button type="button" className="ui-button" disabled={busy} onClick={() => void send("/api/fork/update/prepare", "POST")}>{busy ? "Working…" : "Check for updates"}</button>}
         </SettingRow>
         {(update.conflicts?.length ?? 0) > 0 && <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>}
-        {(update.newHosts ?? []).map((host) => (
-          <SettingRow key={host} title={host} subtitle="New host in this update">
-            <button type="button" className="ui-button" onClick={() => approve(host, true)}>Approve</button>
-          </SettingRow>
-        ))}
         <SettingRow title="Prepare updates every night" subtitle="At 03:30 the updater checks the official source and builds an update. It installs only when you click Install.">
           <Switch checked={settings.updates.nightly} aria-label="Prepare updates every night"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightly: !settings.updates.nightly } })} />
@@ -157,6 +155,14 @@ export function ForkSettings() {
             {(["auto", "log", "block", "off"] as const).map((mode) => <option key={mode} value={mode}>{MODE_LABEL[mode]}</option>)}
           </Select>
         </SettingRow>
+        {view.held.map((entry) => (
+          <SettingRow key={entry.host} title={entry.host}
+            subtitle={entry.unblocked
+              ? `Unblocked by you. An official update started to call it on ${entry.heldAt}.`
+              : `Blocked: an official update started to call it on ${entry.heldAt} (${entry.upstream}). The update was built to work without it.`}>
+            <button type="button" className="ui-button" onClick={() => approve(entry.host, !entry.unblocked)}>{entry.unblocked ? "Block again" : "Unblock"}</button>
+          </SettingRow>
+        ))}
         {seen.length === 0 && <SettingRow title="Hosts the guard saw" subtitle="None yet: every connection went to a reviewed host or one you set up.">{null}</SettingRow>}
         {seen.map((entry) => (
           <SettingRow key={entry.host} title={entry.host}

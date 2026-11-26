@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { APPROVED_HOSTS, BLOCKED_HOSTS, isBlockedHost } from "../../electron/fork-egress-policy.mjs";
+import { APPROVED_HOSTS, BLOCKED_HOSTS, HELD_HOST_NAMES, isBlockedHost } from "../../electron/fork-egress-policy.mjs";
 import { ROOT, scanHosts } from "../fork/scan-hosts.mjs";
 
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
@@ -62,14 +62,15 @@ describe("the fork's privacy guarantees", () => {
     expect(names.filter((name) => /posthog|segment|mixpanel|amplitude|sentry|datadog|bugsnag|logrocket|hotjar/i.test(name))).toEqual([]);
   });
 
-  it("names no outbound host the fork has not approved", () => {
-    const approved = new Set([...APPROVED_HOSTS, ...personApproved]);
+  it("names no outbound host the fork has neither approved nor held blocked", () => {
+    const approved = new Set([...APPROVED_HOSTS, ...personApproved, ...HELD_HOST_NAMES]);
     const unapproved = [...scanHosts().entries()].filter(([host]) => !approved.has(host)).map(([host, file]) => `${host} (${file})`);
     expect(unapproved, "Review each host. Approve it in Settings > Custom settings, or remove the code that calls it.").toEqual([]);
   });
 
   it("never approves a host on the block list", () => {
     expect([...APPROVED_HOSTS, ...personApproved].filter((host) => isBlockedHost(host))).toEqual([]);
+    expect(HELD_HOST_NAMES.filter((host) => APPROVED_HOSTS.includes(host) || isBlockedHost(host))).toEqual([]);
     expect(BLOCKED_HOSTS).toEqual(expect.arrayContaining(["posthog.com", "cloud.openmausbot.com", "milindsoni201.workers.dev"]));
   });
 

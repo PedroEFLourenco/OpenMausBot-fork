@@ -11,7 +11,8 @@ export interface ForkUpdateStatus {
   version?: string;
   appPath?: string;
   conflicts?: string[];
-  newHosts?: string[];
+  /** Hosts this update started to name, now held blocked. */
+  heldHosts?: string[];
   fixedByClaude?: boolean;
 }
 
