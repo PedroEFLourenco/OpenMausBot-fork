@@ -154,7 +154,8 @@ export function startUpdateAction(dataDir, action, versionId) {
   if (!repo || !existsSync(join(repo, "scripts", "fork-update.mjs"))) return { started: false, error: "The fork's source folder is not set. Build and install the app once with `pnpm fork:install` from the source folder." };
   mkdirSync(forkPaths(dataDir).updates, { recursive: true });
   const log = forkPaths(dataDir).log;
-  const child = spawn("/bin/zsh", ["-lc", `nohup ${updateCommand(repo, action, dataDir)} >> ${shellQuote(log)} 2>&1 &`], { detached: true, stdio: "ignore" });
+  const command = `nohup /bin/zsh -c ${shellQuote(updateCommand(repo, action, dataDir))} >> ${shellQuote(log)} 2>&1 &`;
+  const child = spawn("/bin/zsh", ["-lc", command], { detached: true, stdio: "ignore" });
   child.unref();
   return { started: true };
 }

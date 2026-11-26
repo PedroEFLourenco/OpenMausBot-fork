@@ -10983,6 +10983,7 @@
   "settings.app.computers": "Your computers",
   "settings.app.diagnostics": "Logs and diagnostics",
   "settings.app.intro": "Updates and help. Language and notifications are in General, looks in Appearance.",
+  "settings.app.introFork": "Help. Language and notifications are in General, looks in Appearance.",
   "settings.app.upToDateLine": "{version} · Up to date",
   "settings.app.updateReadyLine": "{version} · Update ready",
   "settings.appearance.chat": "Chat",

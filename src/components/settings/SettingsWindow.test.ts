@@ -96,7 +96,8 @@ describe("the Settings window", () => {
     fixture.advanced = false;
     const app = render("app");
     expect(app).toContain('data-settings-block="typing"');
-    expect(app).toContain("Updates, language, notifications and help.");
+    expect(app).toContain("Language, notifications and help. Looks are in Appearance.");
+    expect(app).not.toContain('data-settings-block="updates"');
     fixture.advanced = true;
     expect(render("app")).not.toContain('data-settings-block="typing"');
   });

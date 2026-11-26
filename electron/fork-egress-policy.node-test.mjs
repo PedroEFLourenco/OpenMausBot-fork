@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { defaultForkSettings, effectiveEgressMode, forkPaths, normalizeForkSettings, readForkSettings, startLoggingPeriod, updateForkSettings, writeForkSettings } from "./fork-build.mjs";
 import { APPROVED_HOSTS, createEgressPolicy, decideHost, isBlockedHost, isLocalHost, readEgressLog } from "./fork-egress-policy.mjs";
-import { nightlyPlist, readUpdateStatus, syncNightlyJob } from "./fork-update-control.mjs";
+import { nightlyPlist, readUpdateStatus, startUpdateAction, syncNightlyJob } from "./fork-update-control.mjs";
 import { isAppPage } from "./fork-egress-guard.mjs";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-fork-"));
@@ -132,5 +132,25 @@ test("a running status whose process is gone reads as failed", () => {
     assert.equal(readUpdateStatus(dir).state, "running");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an update started from the packaged app's folder runs the script in the fork's source folder", async () => {
+  const dir = scratch();
+  const repo = scratch();
+  const home = process.cwd();
+  try {
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    writeFileSync(join(repo, "scripts", "fork-update.mjs"), "import { writeFileSync } from 'node:fs';\nwriteFileSync('ran.txt', process.argv.slice(2).join(' '));\n");
+    updateForkSettings({ updates: { repo } }, dir);
+    process.chdir("/");
+    assert.deepEqual(startUpdateAction(dir, "prepare"), { started: true });
+    const ran = join(repo, "ran.txt");
+    for (let i = 0; i < 100 && !existsSync(ran); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(readFileSync(ran, "utf8"), "prepare");
+  } finally {
+    process.chdir(home);
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });
