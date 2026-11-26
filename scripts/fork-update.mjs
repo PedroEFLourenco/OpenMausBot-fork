@@ -78,7 +78,7 @@ function run(command, args, { cwd, env, step, allowFail = false, capture = false
     });
     if (capture && (result.stderr ?? "").trim()) appendFileSync(paths.log, result.stderr);
     if (result.status !== 0 && !allowFail) throw new StepFailed(step ?? command, `${command} ${args[0] ?? ""} failed (exit ${result.status ?? result.signal})`);
-    return { code: result.status ?? 1, stdout: result.stdout ?? "" };
+    return { code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
   } finally {
     if (fd !== null) closeSync(fd);
   }
@@ -131,7 +131,8 @@ function askClaude(cwd, task) {
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
     "Bash(pnpm typecheck:*)", "Bash(pnpm lint:*)", "Bash(pnpm i18n:check:*)", "Bash(pnpm exec vitest run:*)", "Bash(node --test:*)",
   ].join(",");
-  const code = run("/bin/zsh", ["-lc", `claude -p ${JSON.stringify(prompt).replace(/\$/g, "\\$")} --permission-mode acceptEdits --allowedTools ${JSON.stringify(allowed)}`],
+  // Security: the prompt carries check output, so it reaches zsh as an argument, never as shell text it would run.
+  const code = run("/bin/zsh", ["-lc", 'claude -p "$1" --permission-mode acceptEdits --allowedTools "$2"', "fork-update", prompt, allowed],
     { cwd, allowFail: true, timeout: CLAUDE_TIMEOUT_MS }).code;
   log(`Claude Code finished with exit ${code}`);
   return code === 0;
@@ -261,7 +262,7 @@ function runChecks(cwd) {
     setStatus({ step: name });
     const result = run(command, args, { cwd, env, allowFail: true, capture: true });
     appendFileSync(paths.log, result.stdout.slice(-20_000));
-    if (result.code !== 0) return { name, output: result.stdout.slice(-6_000) };
+    if (result.code !== 0) return { name, output: `${result.stdout}${result.stderr}`.slice(-6_000) };
   }
   return null;
 }

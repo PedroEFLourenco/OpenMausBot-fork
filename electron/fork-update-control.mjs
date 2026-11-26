@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { forkPaths, readForkSettings } from "./fork-build.mjs";
 import { commandPath } from "./shell-path.mjs";
+import { WORKSPACE_CREDENTIALS } from "./workspace-credentials.mjs";
 
 export const NIGHTLY_LABEL = "com.openmausbot.fork-update";
 export const NIGHTLY_HOUR = 3;
@@ -146,6 +147,15 @@ export function readInstalled(dataDir) {
   return readJson(forkPaths(dataDir).installed);
 }
 
+const SERVER_KEYS = new Set(["COMPOSIO_API_KEY", ...WORKSPACE_CREDENTIALS.map((each) => each.env)]);
+
+/** Security: the script and the checks it runs get the person's environment, never what the app hands its server: its own
+ * settings (`OMB_*`, under which a test runs as the desktop app in the app's folder), its data-folder lease, and keys. */
+function scriptEnvironment(serverEnv, path) {
+  const kept = Object.entries(serverEnv).filter(([name]) => !name.startsWith("OMB_") && !name.startsWith("OPENMAUSBOT_INTERNAL_") && !SERVER_KEYS.has(name));
+  return { ...Object.fromEntries(kept), PATH: path };
+}
+
 /** Runs the script in the background, outside the app's process tree, so installing can quit the app it runs from. */
 export async function startUpdateAction(dataDir, action, versionId, { path = commandPath } = {}) {
   if (versionId !== undefined && !VERSION_ID.test(versionId)) return { started: false, error: "That version does not exist." };
@@ -156,7 +166,7 @@ export async function startUpdateAction(dataDir, action, versionId, { path = com
   mkdirSync(forkPaths(dataDir).updates, { recursive: true });
   const log = forkPaths(dataDir).log;
   const command = `nohup /bin/zsh -c ${shellQuote(updateCommand(repo, action, dataDir))} >> ${shellQuote(log)} 2>&1 &`;
-  const child = spawn("/bin/zsh", ["-lc", command], { detached: true, stdio: "ignore", env: { ...process.env, PATH: await path() } });
+  const child = spawn("/bin/zsh", ["-lc", command], { detached: true, stdio: "ignore", env: scriptEnvironment(process.env, await path()) });
   child.unref();
   return { started: true };
 }

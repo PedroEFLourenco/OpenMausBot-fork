@@ -14,6 +14,9 @@ process.env.USERPROFILE = home;
 process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ??= "0.001";
 // OMB_DATA_DIR must never escape the throwaway home the suite deletes.
 delete process.env.OMB_DATA_DIR;
+// Nor may a test run as the desktop app or write into the app's own folder (a suite started from inside the app inherits both).
+delete process.env.OMB_DESKTOP_PARENT;
+delete process.env.OMB_USER_DATA;
 // The model manifest comes from the bundled copy in tests; refreshing it would be a network call in every server boot.
 process.env.OMB_DISABLE_MODEL_MANIFEST_FETCH = "1";
 // Do not let a developer's Hermes global config path leak into per-test homes.

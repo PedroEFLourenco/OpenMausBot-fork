@@ -146,25 +146,36 @@ test("a running status whose process is gone reads as failed", () => {
   }
 });
 
-test("an update started from an app opened in the Dock runs the script in the source folder, with the shell's PATH", async () => {
+test("an update started from an app opened in the Dock runs the script in the source folder, with the shell's PATH and none of the server's variables", async () => {
   const dir = scratch();
   const repo = scratch();
   const home = process.cwd();
+  const server = {
+    OMB_DESKTOP_PARENT: "1", OMB_USER_DATA: join(home, "fixture-user-data"), OMB_DATA_DIR: join(home, "fixture-live-data"),
+    OPENMAUSBOT_INTERNAL_DATA_DIR_LEASE: "v1:1:fixture-lease", XAI_API_KEY: "xai-fixture", COMPOSIO_API_KEY: "composio-fixture",
+  };
+  const saved = Object.fromEntries(Object.keys({ ...server, FORK_UPDATE_FIXTURE_KEPT: "" }).map((name) => [name, process.env[name]]));
   try {
     mkdirSync(join(repo, "scripts"), { recursive: true });
-    writeFileSync(join(repo, "scripts", "fork-update.mjs"), "import { writeFileSync } from 'node:fs';\nwriteFileSync('ran.txt', process.argv.slice(2).join(' '));\n");
+    writeFileSync(join(repo, "scripts", "fork-update.mjs"), "import { writeFileSync } from 'node:fs';\nwriteFileSync('env.json', JSON.stringify(process.env));\nwriteFileSync('ran.txt', process.argv.slice(2).join(' '));\n");
     updateForkSettings({ updates: { repo } }, dir);
     process.chdir("/");
     const bare = process.env.PATH;
     process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+    Object.assign(process.env, server, { FORK_UPDATE_FIXTURE_KEPT: "kept" });
     try {
       assert.deepEqual(await startUpdateAction(dir, "prepare", undefined, { path: async () => `${dirname(process.execPath)}:/usr/bin:/bin` }), { started: true });
     } finally {
       process.env.PATH = bare;
+      for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
     const ran = join(repo, "ran.txt");
     for (let i = 0; i < 100 && !existsSync(ran); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(readFileSync(ran, "utf8"), "prepare");
+    const seen = JSON.parse(readFileSync(join(repo, "env.json"), "utf8"));
+    assert.equal(seen.OMB_DATA_DIR, dir);
+    assert.equal(seen.FORK_UPDATE_FIXTURE_KEPT, "kept");
+    for (const [name, value] of Object.entries(server)) if (name !== "OMB_DATA_DIR") assert.notEqual(seen[name], value, `${name} reached the script`);
   } finally {
     process.chdir(home);
     rmSync(dir, { recursive: true, force: true });
