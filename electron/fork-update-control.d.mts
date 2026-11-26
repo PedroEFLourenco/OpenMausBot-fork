@@ -4,6 +4,8 @@ export interface ForkUpdateStatus {
   step?: string;
   message?: string;
   startedAt?: string;
+  /** When the updater last wrote this status. */
+  updatedAt?: string;
   finishedAt?: string;
   upstream?: string;
   upstreamSubject?: string;

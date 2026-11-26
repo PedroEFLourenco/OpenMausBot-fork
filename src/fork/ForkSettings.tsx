@@ -9,6 +9,7 @@ import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/Se
 import { Select } from "@/components/Select";
 import { api } from "@/state/api";
 import { TransferSettings } from "./TransferSettings";
+import { waitingForStart, type StartedFrom } from "./update-wait";
 
 interface ForkView {
   build: boolean;
@@ -64,6 +65,7 @@ export function ForkSettings() {
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [startedFrom, setStartedFrom] = useState<StartedFrom | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -75,7 +77,7 @@ export function ForkSettings() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  const busy = view?.update.state === "running" || view?.update.state === "installing";
+  const busy = view?.update.state === "running" || view?.update.state === "installing" || waitingForStart(startedFrom, view?.update.updatedAt, Date.now());
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => void load(), 4_000);
@@ -98,6 +100,10 @@ export function ForkSettings() {
   const heldNames = new Set(view.held.map((entry) => entry.host));
   const seen = view.hosts.filter((entry) => !heldNames.has(entry.host) && (!entry.allowed || entry.blocked)).slice(0, 30);
   const approve = (host: string, allow: boolean) => void send("/api/fork/hosts", "POST", { host, allow });
+  const startUpdate = (path: string, body?: unknown) => {
+    setStartedFrom({ updatedAt: update.updatedAt, at: Date.now() });
+    void send(path, "POST", body);
+  };
   const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
     (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
@@ -109,8 +115,8 @@ export function ForkSettings() {
       <SettingsRows>
         <SettingRow title="Official updates" subtitle={updateLine}>
           {update.state === "ready"
-            ? <button type="button" className="ui-button" onClick={() => void send("/api/fork/update/install", "POST")}>Install and restart</button>
-            : <button type="button" className="ui-button" disabled={busy} onClick={() => void send("/api/fork/update/prepare", "POST")}>{busy ? "Working…" : "Check for updates"}</button>}
+            ? <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/install")}>Install and restart</button>
+            : <button type="button" className="ui-button" disabled={busy} onClick={() => startUpdate("/api/fork/update/prepare")}>{busy ? "Working…" : "Check for updates"}</button>}
         </SettingRow>
         {(update.conflicts?.length ?? 0) > 0 && <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>}
         <SettingRow title="Prepare updates every night" subtitle="At 03:30 the updater checks the official source and builds an update. It installs only when you click Install.">
@@ -138,7 +144,7 @@ export function ForkSettings() {
             {confirming === entry.id
               ? <>
                 <button type="button" className="ui-button" onClick={() => setConfirming(null)}>Cancel</button>
-                <button type="button" className="ui-button" disabled={busy} onClick={() => { setConfirming(null); void send("/api/fork/update/rollback", "POST", { id: entry.id }); }}>Quit and roll back</button>
+                <button type="button" className="ui-button" disabled={busy} onClick={() => { setConfirming(null); startUpdate("/api/fork/update/rollback", { id: entry.id }); }}>Quit and roll back</button>
               </>
               : <button type="button" className="ui-button" disabled={busy} onClick={() => setConfirming(entry.id)}>Roll back…</button>}
           </SettingRow>

@@ -133,8 +133,11 @@ Each bot has two levels of work. Set them in the bot's settings, under **Model**
 How the bots use them:
 
 - **The Chief picks the level** of each hand-off. If it does not pick one, the bot runs at deep.
-- **The Chief checks the brief first.** If something only you can give is missing, it asks you in one short message
-  and waits.
+- **The Chief agrees the brief with you first.** Before it hands anything on or tells the team anything, it says in
+  your conversation what it will send and to whom, lists what is missing or assumed, and waits for your OK. Tell it to
+  go ahead without checking when you want to skip this.
+- **A notice stays where it lands.** A bot that gets a one-way notice cannot send the same notice on to other bots. It
+  can still hand on new work the notice needs. A rule for every bot goes to memory once.
 - **Delegated work edits in place.** For a small change, a bot edits the file and checks only what changed. It does not
   rebuild and re-verify the whole deliverable.
 - **ask_document** reads a long document a bot will not edit on its routine model (else the engine's own small model),

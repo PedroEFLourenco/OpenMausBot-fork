@@ -216,7 +216,7 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     expect(first.node).toMatchObject({ id: node.id, status: "running", executions: 1 });
     expect(first.resumed).toBe(false);
     expect(first.text.startsWith(`[From @chief (bot) · assignment ${node.id} for Milind · on their behalf at your level]`)).toBe(true);
-    expect(first.text).toContain('Milind asked: "Ship the CSV export".');
+    expect(first.text).toContain('Milind asked @chief: "Ship the CSV export".');
     expect(first.text).toContain("Your level for this is Edits:");
     expect(first.text.endsWith("Brief from @chief:\nBuild it")).toBe(true);
     await flush();
@@ -390,6 +390,19 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     w.coordinator.tick();
     expect(() => send(w, builder, "gen-1", node.id, chief, "Approve it")).toThrow("Cannot assign work back to an ancestor; results return automatically");
     expect(() => send(w, builder, "gen-1", node.id, { ...chief, threadId: "chief-other" }, "Approve it")).toThrow(/back to an ancestor/);
+    await w.host.release(node.id, { ok: true, text: "done" });
+  });
+
+  it("never lets a bot pass a one-way notice on to other bots, so a notice cannot spread through the team, but lets it hand on new work", async () => {
+    const w = world(hold);
+    begun(w, chief, "gen-1");
+    const { node } = w.coordinator.enqueue(chief, "gen-1", undefined, builder, "Standing rule: validate on the local environment", { mode: "notify", reply: "none" });
+    w.coordinator.tick();
+    expect(() => w.coordinator.enqueue(builder, "gen-1", node.id, tester, "Standing rule for the whole team: validate on the local environment", { mode: "notify", reply: "none" }))
+      .toThrow(/repeats the one-way notice you received/);
+    expect(() => send(w, builder, "gen-1", node.id, tester, "Standing rule: validate on the local environment")).toThrow(/cannot be passed on/);
+    expect(w.coordinator.enqueue(builder, "gen-1", node.id, tester, "Start the local environment on branch main", { mode: "notify", reply: "none" }).duplicate).toBe(false);
+    expect(w.coordinator.enqueue(builder, "gen-1", node.id, chief, "Noted", { mode: "notify", reply: "none" }).duplicate).toBe(false);
     await w.host.release(node.id, { ok: true, text: "done" });
   });
 

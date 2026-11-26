@@ -12,6 +12,8 @@ import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/stat
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
 import { sameRequest } from "./same-request.ts";
+import { NOTICE_STAYS } from "./fork-prompts.ts";
+import { repeatsNotice } from "./fork-notice.ts";
 
 const NOT_RUNNING = "The originating room task is no longer running";
 const WRONG_SPEAKER = "The handoff belongs to a different room speaker";
@@ -276,6 +278,7 @@ export class RuntimeCoordinator implements Coordinator {
       threadId: target.threadId, ...(target.groupId ? { groupId: target.groupId } : {}) } };
     const own = ownThread(lineage, assignee, options.ownThread);
     if (!answersSender(parent, mode, target) && (own ? lineage.slice(0, -1) : lineage).some(n => ancestorOf(address(n), target))) throw new Error(ANCESTOR);
+    if (parent.mode === "notify" && parent.parentId !== undefined && !answersSender(parent, mode, target) && repeatsNotice(parent.brief, text)) throw new Error(NOTICE_STAYS);
     if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
     const siblings = this.store.children(parent.id);
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode

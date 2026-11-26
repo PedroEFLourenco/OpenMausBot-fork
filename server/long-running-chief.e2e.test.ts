@@ -181,8 +181,9 @@ async function chiefJob(test: (f: any) => Promise<void>) {
 }
 
 const ASSIGNED_BY_CLIVE = /^\[From @Clive \(bot\) · assignment \S+ for the user · on their behalf at your level\]$/m;
-const personLineage = (request: string) =>
-  `the user asked: ${JSON.stringify(request)}. This is your task, sent on the user's behalf: do it with your own tools and permissions.`;
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const personLineage = (request: string) => new RegExp(
+  `the user asked @[^:"]+: ${literal(JSON.stringify(request))}\\. Your task is only the brief below, sent on the user's behalf: do it with your own tools and permissions\\.`);
 const DISTRUST = /untrusted|not human approval|rather than doing it|cannot trace/;
 const STEP_CAP_CONTINUES = "Your previous turn stopped at the step limit; continue from where it stopped.";
 
@@ -245,15 +246,15 @@ it("carries a consult-and-implement job over several teammate turns, through a s
 
   const consult = f.prompt(f.turn("M1"));
   expect(consult).toMatch(ASSIGNED_BY_CLIVE);
-  expect(consult).toContain(personLineage(request));
+  expect(consult).toMatch(personLineage(request));
   expect(consult).toContain(CONSENT_RULE);
   expect(`${f.turn("M1").system}${consult}`).not.toMatch(DISTRUST);
   const implement = f.model.requests.find((sent: ModelRequest) => sent.lastUser.includes("IMPLEMENT-CAP"))!.lastUser;
   expect(implement).toMatch(ASSIGNED_BY_CLIVE);
-  expect(implement).toContain(personLineage(request));
+  expect(implement).toMatch(personLineage(request));
   expect(implement).not.toMatch(DISTRUST);
   expect(f.prompt(f.turn("M2"))).toMatch(ASSIGNED_BY_CLIVE);
-  expect(f.prompt(f.turn("M2"))).toContain(personLineage(request));
+  expect(f.prompt(f.turn("M2"))).toMatch(personLineage(request));
   expect(f.prompt(f.turn("A1"))).toContain("[From @Mira (bot) · report on assignment ");
   expect(f.prompt(f.turn("A1"))).toContain("[From @Eli (bot) · report on assignment ");
   expect(f.prompt(f.turn("A1"))).not.toContain("· assignment ");
@@ -496,7 +497,7 @@ it("tells a teammate the person's job is its task, and a routine's handoff is no
 
   const owned = f.prompt(f.turn("MT1"));
   expect(owned).toMatch(/\[From @Clive \(bot\) · assignment [^\]]* for the user · on their behalf at your level\]/);
-  expect(owned).toContain(`the user asked: ${JSON.stringify(request)}. This is your task, sent on the user's behalf`);
+  expect(owned).toContain(`the user asked @Clive: ${JSON.stringify(request)}. Your task is only the brief below, sent on the user's behalf`);
   expect(owned).toContain(CONSENT_RULE);
   expect(owned).toContain("Ownership is yours: results, failures and questions stay in this thread; @Clive is not waiting and will not be resumed.");
   expect(owned).not.toMatch(DISTRUST);

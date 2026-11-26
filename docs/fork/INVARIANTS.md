@@ -53,6 +53,11 @@ them.
   `server/index.ts` runs `withHandoffModel(...)` so a routine hand-off runs on the routine model.
 - `ask_document` (`server/routes/fork-reader.ts`) reads only from the bot's own folders, on its routine model.
 - The `coordinate_bots` description tells the Chief to ask the person for what only they can give.
+- The Chief's prompt (`server/chief-of-staff.ts`) carries `CHIEF_CONFIRMS_FIRST`: it agrees each brief with the person
+  in their conversation before it hands anything on.
+- A hand-off from a bot tells its reader that its task is only the brief, not the person's whole request
+  (`server/runtime/envelope.ts`). A one-way notice says not to forward it, and `RuntimeCoordinator.enqueue` refuses
+  a brief that repeats the notice its sender is handling (`repeatsNotice`, `server/fork-notice.ts`).
 - Delegated work carries `WORK_ECONOMICALLY` (`server/fork-prompts.ts`) in its instructions.
 - The bot's Model settings keep `<RoutineModelSetting />`.
 

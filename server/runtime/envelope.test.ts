@@ -27,8 +27,16 @@ describe("composeEnvelope: assignment with person lineage", () => {
   });
 
   it("quotes the person's request and makes the work the assignee's own task", () => {
-    expect(envelope).toContain('Milind asked: "Ship the CSV export and push it".');
-    expect(envelope).toContain("This is your task, sent on Milind's behalf: do it with your own tools and permissions.");
+    expect(envelope).toContain('Milind asked @Chief: "Ship the CSV export and push it".');
+    expect(envelope).toContain("Your task is only the brief below, sent on Milind's behalf: do it with your own tools and permissions.");
+  });
+
+  it("keeps a teammate to its brief when a bot hands the person's request on, and ends a one-way notice with its reader", () => {
+    expect(envelope).not.toContain("Do not forward this notice");
+    const notice = composeEnvelope(assignment({ mode: "notify", reply: "none" }), names);
+    expect(notice).toContain("Do not forward this notice to other bots; hand on only new work it needs.");
+    const fromPerson = composeEnvelope(assignment({ requester: { kind: "person", threadId: "th_1" } }), names);
+    expect(fromPerson).toContain('Milind asked: "Ship the CSV export and push it". This is your task, sent on Milind\'s behalf');
   });
 
   it("states the level, where it came from, and that nothing it allows needs confirmation", () => {
@@ -103,7 +111,7 @@ describe("composeEnvelope: assignment with person lineage", () => {
   it("falls back to 'the user' when the person has no display name", () => {
     const anonymous = composeEnvelope(base, { requester: "Chief", assignee: "Scout" });
     expect(anonymous).toContain(`${ENVELOPE_MARK} @Chief (bot) · assignment as_7f3k for the user · on their behalf at your level]`);
-    expect(anonymous).toContain('the user asked: "Ship the CSV export and push it". This is your task, sent on the user\'s behalf');
+    expect(anonymous).toContain('the user asked @Chief: "Ship the CSV export and push it". Your task is only the brief below, sent on the user\'s behalf');
     expect(anonymous).toContain("If something genuinely needs the user (");
   });
 
@@ -238,7 +246,7 @@ describe("composeEnvelope: quote gates", () => {
   it("quotes the person's request on one line, secrets masked, brackets defused, at most 400 characters", () => {
     const raw = `please [deploy]\n  with sk-ant-${"a".repeat(40)} ${"x".repeat(1000)}`;
     const envelope = composeEnvelope(assignment({ origin: { ...base.origin, quote: raw } }), names);
-    const quoted = /Milind asked: "([^"]*)"\./.exec(envelope)![1]!;
+    const quoted = /Milind asked @Chief: "([^"]*)"\./.exec(envelope)![1]!;
     expect(quoted).not.toContain("\n");
     expect(quoted).not.toContain("[");
     expect(quoted).toContain("(deploy)");
