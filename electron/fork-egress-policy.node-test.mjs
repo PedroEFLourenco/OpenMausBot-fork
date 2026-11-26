@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { defaultForkSettings, effectiveEgressMode, forkPaths, normalizeForkSettings, readForkSettings, startLoggingPeriod, updateForkSettings, writeForkSettings } from "./fork-build.mjs";
@@ -109,17 +109,19 @@ test("the nightly job runs prepare from a login shell, and follows the setting",
   const home = scratch();
   const calls = [];
   try {
-    const plist = nightlyPlist("/src/my fork", dir);
+    const plist = nightlyPlist("/src/my fork", dir, "/opt/homebrew/bin:/usr/bin:/bin");
     assert.match(plist, /<string>\/bin\/zsh<\/string><string>-lc<\/string>/);
+    assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
     assert.match(plist, /cd '\/src\/my fork'/);
     assert.match(plist, /fork-update\.mjs prepare --nightly/);
     const run = (command, args) => calls.push([command, ...args]);
-    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "off", "no source folder yet");
+    const path = async () => "/opt/homebrew/bin:/usr/bin:/bin";
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "off", "no source folder yet");
     updateForkSettings({ updates: { repo: "/src/fork" } }, dir);
-    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "installed");
-    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "on");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "installed");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "on");
     updateForkSettings({ updates: { nightly: false } }, dir);
-    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run }), "removed");
+    assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "removed");
     assert.equal(existsSync(join(home, "Library", "LaunchAgents", "com.openmausbot.fork-update.plist")), false);
     assert.ok(calls.some((call) => call[0] === "launchctl" && call[1] === "bootstrap"));
     assert.equal(await syncNightlyJob(dir, { home, platform: "linux", run }), "unsupported");
@@ -144,7 +146,7 @@ test("a running status whose process is gone reads as failed", () => {
   }
 });
 
-test("an update started from the packaged app's folder runs the script in the fork's source folder", async () => {
+test("an update started from an app opened in the Dock runs the script in the source folder, with the shell's PATH", async () => {
   const dir = scratch();
   const repo = scratch();
   const home = process.cwd();
@@ -153,7 +155,13 @@ test("an update started from the packaged app's folder runs the script in the fo
     writeFileSync(join(repo, "scripts", "fork-update.mjs"), "import { writeFileSync } from 'node:fs';\nwriteFileSync('ran.txt', process.argv.slice(2).join(' '));\n");
     updateForkSettings({ updates: { repo } }, dir);
     process.chdir("/");
-    assert.deepEqual(startUpdateAction(dir, "prepare"), { started: true });
+    const bare = process.env.PATH;
+    process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+    try {
+      assert.deepEqual(await startUpdateAction(dir, "prepare", undefined, { path: async () => `${dirname(process.execPath)}:/usr/bin:/bin` }), { started: true });
+    } finally {
+      process.env.PATH = bare;
+    }
     const ran = join(repo, "ran.txt");
     for (let i = 0; i < 100 && !existsSync(ran); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(readFileSync(ran, "utf8"), "prepare");

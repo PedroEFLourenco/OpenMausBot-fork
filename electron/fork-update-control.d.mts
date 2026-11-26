@@ -21,8 +21,8 @@ export const NIGHTLY_HOUR: number;
 export const NIGHTLY_MINUTE: number;
 export function nightlyPlistPath(home?: string): string;
 export function updateCommand(repo: string, action: string, dataDir: string): string;
-export function nightlyPlist(repo: string, dataDir: string): string;
-export function syncNightlyJob(dataDir: string, options?: { home?: string; platform?: NodeJS.Platform; run?: (command: string, args: string[]) => unknown }): Promise<"unsupported" | "off" | "removed" | "on" | "installed">;
+export function nightlyPlist(repo: string, dataDir: string, shellPath?: string): string;
+export function syncNightlyJob(dataDir: string, options?: { home?: string; platform?: NodeJS.Platform; run?: (command: string, args: string[]) => unknown; path?: () => Promise<string | undefined> }): Promise<"unsupported" | "off" | "removed" | "on" | "installed">;
 export function readUpdateStatus(dataDir: string): ForkUpdateStatus;
 export function readUpdateLog(dataDir: string, maxBytes?: number): string;
 /** An earlier build kept for a rollback. */
@@ -49,4 +49,5 @@ export const KEPT_VERSIONS: number;
 export const VERSION_ID: RegExp;
 export function listVersions(dataDir: string): ForkVersion[];
 export function readInstalled(dataDir: string): InstalledBuild | null;
-export function startUpdateAction(dataDir: string, action: "prepare" | "install" | "rollback", versionId?: string): { started: boolean; error?: string };
+/** The person's shell PATH (`path`) reaches the script: an app opened from the Dock has launchd's bare one. */
+export function startUpdateAction(dataDir: string, action: "prepare" | "install" | "rollback", versionId?: string, options?: { path?: () => Promise<string | undefined> }): Promise<{ started: boolean; error?: string }>;

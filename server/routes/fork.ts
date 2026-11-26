@@ -123,7 +123,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
         if (versionId !== undefined && (!VERSION_ID.test(versionId) || !listVersions(deps.dataDir).some((each) => each.id === versionId))) return json(res, 404, { error: "That version is no longer kept." });
         if (!listVersions(deps.dataDir).length) return json(res, 409, { error: "No earlier version is kept yet." });
       }
-      const started = startUpdateAction(deps.dataDir, action, versionId);
+      const started = await startUpdateAction(deps.dataDir, action, versionId);
       return started.started ? json(res, 202, { ok: true }) : json(res, 409, { error: started.error });
     }
     return json(res, 404, { error: "Unknown fork route." });

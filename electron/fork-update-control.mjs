@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { forkPaths, readForkSettings } from "./fork-build.mjs";
+import { commandPath } from "./shell-path.mjs";
 
 export const NIGHTLY_LABEL = "com.openmausbot.fork-update";
 export const NIGHTLY_HOUR = 3;
@@ -28,7 +29,7 @@ export function updateCommand(repo, action, dataDir) {
   return `cd ${shellQuote(repo)} && OMB_DATA_DIR=${shellQuote(dataDir)} node scripts/fork-update.mjs ${action}`;
 }
 
-export function nightlyPlist(repo, dataDir) {
+export function nightlyPlist(repo, dataDir, shellPath) {
   const log = forkPaths(dataDir).log;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,7 +38,7 @@ export function nightlyPlist(repo, dataDir) {
   <key>Label</key><string>${NIGHTLY_LABEL}</string>
   <key>ProgramArguments</key>
   <array><string>/bin/zsh</string><string>-lc</string><string>${xml(updateCommand(repo, "prepare --nightly", dataDir))}</string></array>
-  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${NIGHTLY_HOUR}</integer><key>Minute</key><integer>${NIGHTLY_MINUTE}</integer></dict>
+${shellPath ? `  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(shellPath)}</string></dict>\n` : ""}  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${NIGHTLY_HOUR}</integer><key>Minute</key><integer>${NIGHTLY_MINUTE}</integer></dict>
   <key>StandardOutPath</key><string>${xml(log)}</string>
   <key>StandardErrorPath</key><string>${xml(log)}</string>
   <key>LowPriorityIO</key><true/>
@@ -51,7 +52,7 @@ export function nightlyPlist(repo, dataDir) {
 const launchctl = promisify(execFile);
 const runQuietly = (command, args) => launchctl(command, args).catch(() => undefined);
 
-export async function syncNightlyJob(dataDir, { home = homedir(), platform = process.platform, run = runQuietly } = {}) {
+export async function syncNightlyJob(dataDir, { home = homedir(), platform = process.platform, run = runQuietly, path = commandPath } = {}) {
   if (platform !== "darwin") return "unsupported";
   const settings = readForkSettings(dataDir);
   const plist = nightlyPlistPath(home);
@@ -63,7 +64,7 @@ export async function syncNightlyJob(dataDir, { home = homedir(), platform = pro
     rmSync(plist, { force: true });
     return "removed";
   }
-  const text = nightlyPlist(settings.updates.repo, dataDir);
+  const text = nightlyPlist(settings.updates.repo, dataDir, await path());
   if (existsSync(plist) && readFileSync(plist, "utf8") === text) return "on";
   mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
   mkdirSync(forkPaths(dataDir).updates, { recursive: true });
@@ -146,7 +147,7 @@ export function readInstalled(dataDir) {
 }
 
 /** Runs the script in the background, outside the app's process tree, so installing can quit the app it runs from. */
-export function startUpdateAction(dataDir, action, versionId) {
+export async function startUpdateAction(dataDir, action, versionId, { path = commandPath } = {}) {
   if (versionId !== undefined && !VERSION_ID.test(versionId)) return { started: false, error: "That version does not exist." };
   if (versionId !== undefined) action = `${action} ${versionId}`;
   const settings = readForkSettings(dataDir);
@@ -155,7 +156,7 @@ export function startUpdateAction(dataDir, action, versionId) {
   mkdirSync(forkPaths(dataDir).updates, { recursive: true });
   const log = forkPaths(dataDir).log;
   const command = `nohup /bin/zsh -c ${shellQuote(updateCommand(repo, action, dataDir))} >> ${shellQuote(log)} 2>&1 &`;
-  const child = spawn("/bin/zsh", ["-lc", command], { detached: true, stdio: "ignore" });
+  const child = spawn("/bin/zsh", ["-lc", command], { detached: true, stdio: "ignore", env: { ...process.env, PATH: await path() } });
   child.unref();
   return { started: true };
 }
