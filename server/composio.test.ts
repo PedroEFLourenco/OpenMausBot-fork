@@ -68,7 +68,7 @@ let malformedConnectedAccounts = false;
 let connectedAccountsUnavailable = false;
 let emptyConnectedAccounts = false;
 let connectedAccountsOverride: Array<{ id: string; alias?: string; status?: string; toolkit: { slug: string } }> | null = null;
-let mcpTools: Array<{ name: string; description?: string }> = [];
+let mcpTools: Array<{ name: string; description?: string; annotations?: Record<string, unknown> }> = [];
 let toolsListFails = false;
 let sessionToolkitsUnavailable = false;
 // The project's own auth configs, and those the stub Session was created with: a Session knows only the configs named at creation.
@@ -1319,6 +1319,24 @@ describe("connector tool inventory", () => {
         bland_ai: [{ name: "BLAND_AI_MAKE_CALL", description: "place a call" }],
         github: [{ name: "GITHUB_CREATE_ISSUE", description: "open an issue" }],
       });
+    } finally {
+      mcpTools = [];
+      connectedAccountsOverride = null;
+    }
+  });
+
+  it("marks a tool read-only only when its own listing says it reads and does not destroy", async () => {
+    connectedAccountsOverride = [{ id: "ca_gmail", status: "ACTIVE", toolkit: { slug: "gmail" } }];
+    mcpTools = [
+      { name: "GMAIL_SEND_EMAIL", annotations: { readOnlyHint: true } },
+      { name: "GMAIL_FETCH_EMAILS" },
+      { name: "GMAIL_LIST_LABELS", annotations: { readOnlyHint: true, destructiveHint: true } },
+      { name: "GMAIL_GET_PROFILE", annotations: { readOnlyHint: "yes" } },
+    ];
+    try {
+      await expect(listConnectorTools(as("openmausbot_read_only"))).resolves.toEqual({ gmail: [
+        { name: "GMAIL_FETCH_EMAILS" }, { name: "GMAIL_GET_PROFILE" }, { name: "GMAIL_LIST_LABELS" }, { name: "GMAIL_SEND_EMAIL", readOnly: true },
+      ] });
     } finally {
       mcpTools = [];
       connectedAccountsOverride = null;
