@@ -438,8 +438,9 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
 
 export type PlaceProxy = ReturnType<typeof createPlaceProxy>;
 
-/** This server's one proxy, and main's private port feeding it: the session, and the app's capability as main sends it
- * at start (the same message request-auth.ts is given it by). Plain Node, with no port, leaves it with neither. */
+/** This server's one proxy. main's private port feeds it the session and the app's capability as main sends it at start
+ * (the same message request-auth.ts is given it by), once the server attaches `listenPlacePort`. Plain Node, with no
+ * port, leaves it with neither. */
 export const placeProxy: PlaceProxy = createPlaceProxy();
 type Port = { on(event: "message", listener: (event: { data?: unknown }) => void): void };
 export function listenPlacePort(port: Port | undefined, proxy: PlaceProxy = placeProxy): void {
@@ -450,7 +451,6 @@ export function listenPlacePort(port: Port | undefined, proxy: PlaceProxy = plac
     if (record(message) && message.type === "openmausbot:desktop-mutation-token" && typeof message.token === "string") proxy.setOwnerToken(message.token);
   });
 }
-listenPlacePort((process as NodeJS.Process & { parentPort?: Port }).parentPort);
 
 export const placeProxyRoutes: RouteHandler = (ctx) => placeProxy.route(ctx);
 
