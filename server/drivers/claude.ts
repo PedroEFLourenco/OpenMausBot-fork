@@ -270,7 +270,7 @@ export interface ClaudeConfig {
   managedModels?: string[];
   /** A custom endpoint's own models: the whole catalog, first one the default. No Claude model is offered. */
   endpointModels?: string[];
-  permissionMode: "acceptEdits" | "auto" | "bypassPermissions";
+  permissionMode: "acceptEdits" | "auto";
   tools?: string[];
   disallowedTools?: string[];
   requireApiKey?: boolean; bedrock?: boolean;
@@ -581,8 +581,8 @@ function decodeToolList(value: unknown, field: "tools" | "disallowedTools"): str
 function decodeConfig(raw: unknown): ClaudeConfig {
   const o = (raw ?? {}) as Record<string, unknown>;
   const mode = o.permissionMode;
-  if (mode !== undefined && mode !== "acceptEdits" && mode !== "auto" && mode !== "bypassPermissions") {
-    throw new Error(`claude: invalid permissionMode ${JSON.stringify(mode)}`);
+  if (mode !== undefined && mode !== "acceptEdits" && mode !== "auto") {
+    throw new Error(mode === "bypassPermissions" ? "claude: permissionMode \"bypassPermissions\" is forbidden in this build" : `claude: invalid permissionMode ${JSON.stringify(mode)}`);
   }
   const tools = decodeToolList(o.tools, "tools");
   const disallowedTools = decodeToolList(o.disallowedTools, "disallowedTools");
@@ -919,15 +919,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             await killCliTree(stopped.child)) await stopped.closed;
         if (active.has(threadId)) throw new Error("a turn is already running on this thread");
       }
-      const permissionMode = turn.approvalMode === undefined
-        ? config.permissionMode
-        : turn.approvalMode === "full" ? "bypassPermissions"
-          : turn.approvalMode === "auto" ? "auto"
-            : turn.approvalMode === "edits" ? "acceptEdits" : "default";
+      const permissionMode = turn.approvalMode === undefined ? config.permissionMode
+        : turn.approvalMode === "auto" ? "auto" : turn.approvalMode === "edits" ? "acceptEdits" : "default";
       const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
-      if (controlsHost && permissionMode === "bypassPermissions" && turn.approvalMode !== "full") {
-        throw new Error("local computer control requires the interactive approval broker");
-      }
       // Before any broker or process, so a bad attachment leaves nothing live.
       const promptMsg = claudeUserMessage(turn.text, turn.images);
       let turnId = logicalTurnId ?? newId();
@@ -1057,12 +1051,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       allowed.splice(0, allowed.length, ...allowed.filter((name) => Object.hasOwn(mcpServers, name.slice("mcp__".length).split("__")[0]!)));
       const ownHttp = claudeOwnMcpOverHttp(mcpServers); // OpenMausBot's own servers by URL where that setting is on: no proxy process each
-      // Full access keeps ask_user: native bypass skips permission prompts, not questions.
       let broker: Awaited<ReturnType<typeof createPermissionBroker>> | undefined;
       const socketPath = permissionSocketPath(threadId, botId);
-      if (permissionMode !== "bypassPermissions") {
-        args.push("--permission-prompt-tool", "mcp__ogb__approve");
-      }
+      args.push("--permission-prompt-tool", "mcp__ogb__approve");
       const permissionEnv = { ...NODE_ENV_FLAG, ...(turn.toolScope !== undefined ? { OMB_PERMISSION_TOOL_SCOPE: JSON.stringify(turn.toolScope) } : {}) };
       mcpServers.ogb = { command: process.execPath, args: [PERM_PROXY_PATH, socketPath], env: permissionEnv, alwaysLoad: true };
       allowed.push("mcp__ogb", ...gateQueryTools(mcpServers));
@@ -1096,7 +1087,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
-      if (shellOff(turn)) own.permissions = GUEST_CLAUDE_PERMISSIONS;
+      // Security invariant: Claude Code (2.1.332) keeps a session out of bypassPermissions when a settings source says this.
+      own.permissions = { ...(shellOff(turn) ? GUEST_CLAUDE_PERMISSIONS : {}), disableBypassPermissionsMode: "disable" };
       // Approvals and browser credentials expire at the turn boundary; native background workers and cron jobs must not outlive it.
       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = env.CLAUDE_CODE_DISABLE_CRON = "1";
       // Never for a guest: --restricted leaves project settings out, and a hook is a command. The MCP output limit comes after, so one the bot set there is kept.

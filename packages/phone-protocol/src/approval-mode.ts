@@ -1,7 +1,8 @@
-/** The approval levels exposed by the app. Each one is a provider's own
- * permission mode, passed through: OpenMausBot never decides a permission
- * itself (Full access aside, which answers residual prompts because that is
- * what the person granted). The order is the order the selector shows. */
+/** The approval levels a bot or conversation can store. Each one is a
+ * provider's own permission mode, passed through: OpenMausBot never decides a
+ * permission itself. "full" stays a stored value only: this build runs no
+ * engine at Full access (see `supportsApprovalMode`). The order is the order
+ * the selector shows. */
 export const APPROVAL_MODES = ["ask", "edits", "auto", "full", "custom"] as const;
 
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
@@ -14,12 +15,12 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
  * `edits` (auto-accept edits) exists where the engine has such a mode:
  * Claude and Grok `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
  * Gemini `auto_edit`, and Hermes `accept_edits`. Codex's Ask already runs
- * `workspace-write`, so an edits level would change nothing there. Full
- * access, the default level, runs on every engine: in the engine's own most
- * permissive mode, or, where it has none, with the harness answering the
- * permission requests it leaves (the chat-completions family, ACP agents such
- * as Kimi, Pi's computer confirms). */
+ * `workspace-write`, so an edits level would change nothing there.
+ * Security invariant: Full access runs on no engine. It would put the engine
+ * in its own bypass mode, or have the harness answer every permission request,
+ * and this build forbids both. */
 export function supportsApprovalMode(driverKind: string | undefined, mode: ApprovalMode): boolean {
+  if (mode === "full") return false;
   if (mode === "custom") return driverKind === "codex";
   if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driverKind ?? "");
   return true;
@@ -27,8 +28,8 @@ export function supportsApprovalMode(driverKind: string | undefined, mode: Appro
 
 /** Whether switching engines must first drop this level to Ask. A Custom
  * grant's rules belong to one provider's tool semantics, so it never crosses
- * engines; Full carries silently to any engine; Auto-accept edits stops at an
- * engine without it.
+ * engines; Full is supported nowhere; Auto-accept edits stops at an engine
+ * without it.
  * Adapted from tahodev's provider-switch guard. */
 export function modelSwitchNeedsAsk(
   mode: ApprovalMode,
@@ -69,22 +70,23 @@ export function isApprovalMode(value: unknown): value is ApprovalMode {
   return typeof value === "string" && (APPROVAL_MODES as readonly string[]).includes(value);
 }
 
-/** The level a bot or conversation runs at until a person picks one: Full
- * access, as in t3code (its DEFAULT_RUNTIME_MODE). Each provider maps it to
- * its own most permissive mode; a real question or a missing credential
- * still reaches a person. */
-export const DEFAULT_APPROVAL_MODE: ApprovalMode = "full";
+/** The level a bot or conversation runs at until a person picks one: Approve
+ * for me. Full access is never a default (see `supportsApprovalMode`). */
+export const DEFAULT_APPROVAL_MODE: ApprovalMode = "auto";
+
+/** The level a stored Full access runs at. */
+const withoutFullAccess = (mode: ApprovalMode): ApprovalMode => (mode === "full" ? "auto" : mode);
 
 let defaultApprovalMode: ApprovalMode = DEFAULT_APPROVAL_MODE;
 
-/** On a shared company workspace Full access comes only from the operator's
- * own policy, so its server makes Ask the default once, at startup. */
+/** A shared company workspace makes Ask the default once, at startup. */
 export function setDefaultApprovalMode(mode: ApprovalMode): void {
-  defaultApprovalMode = mode;
+  defaultApprovalMode = withoutFullAccess(mode);
 }
 
-/** An unset level runs at the default, the pre-approvalMode Auto bit reads as
- * safe Auto, and an unknown persisted value fails closed to Ask. */
+/** An unset level runs at the default, a stored Full access and the
+ * pre-approvalMode Auto bit read as Approve for me, and an unknown persisted
+ * value fails closed to Ask. */
 export function approvalModeFor(bot: {
   approvalMode?: unknown;
   autoApprove?: unknown;
@@ -97,7 +99,7 @@ export function approvalModeFor(bot: {
   const otherThread = grant && typeof grant === "object" && "threadOnly" in grant && grant.threadOnly === true &&
     "threadId" in grant && typeof grant.threadId === "string" && typeof bot.threadId === "string" && grant.threadId !== bot.threadId;
   if (grant && !otherThread) return "ask";
-  if (isApprovalMode(bot.approvalMode)) return bot.approvalMode;
+  if (isApprovalMode(bot.approvalMode)) return withoutFullAccess(bot.approvalMode);
   if (bot.autoApprove === true) return "auto";
   return bot.approvalMode === undefined ? defaultApprovalMode : "ask";
 }

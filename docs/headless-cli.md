@@ -415,7 +415,7 @@ bots:                                       # at least one
     soul: TEXT | { file: PATH }             # standing instructions, at most 24,000 bytes
     model: claude/claude-sonnet-5-5         # INSTANCE/MODEL; openmausbot models lists them
     effort: none | low | medium | high | xhigh | max
-    approval: ask | edits | auto | full     # a new bot starts at full; Custom is set in the desktop app
+    approval: ask | edits | auto            # a new bot starts at auto; this fork forbids full; Custom is set in the desktop app
     computer: auto | off | browser | local | vm | cloud
     cwd: /work/room                         # a full path that exists on the server
     browser: true | false | { enabled: true, profile: guest }
@@ -482,7 +482,7 @@ engines:
 defaults:
   team: Launch Room
   model: claude/claude-haiku-5-5
-  approval: full                             # nobody is there to answer a permission card
+  approval: auto                             # this fork forbids full: a card waits until someone answers
   computer: browser                          # works only in its own built-in browser
   browser: { enabled: true, profile: guest } # a fresh temporary profile per bot
   cwd: /work/visitors                        # where screenshots go (create it first)

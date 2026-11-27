@@ -40,7 +40,7 @@ export const botDefaultsProfileSchema = z.preprocess(withoutRetiredFields, profi
   cloudBackend: z.enum(["box", "vps"]).optional(),
   autoStartVps: z.boolean().optional(),
   cwd: z.string().max(4096).nullable().optional(),
-  approvalMode: z.enum(["ask", "auto", "full", "custom"]).optional(),
+  approvalMode: z.enum(["ask", "auto", "full", "custom"]).transform((mode) => (mode === "full" ? "auto" : mode)).optional(),
   alwaysAllow: strings(200, 500).optional(),
   chiefOfStaff: z.boolean().optional(),
   managedSections: strings(100, 60).optional(),
@@ -128,13 +128,13 @@ function settingsError(error: z.ZodError): Error {
   return new Error(field && issue.message.startsWith(String(issue.path[0])) ? issue.message : `${field || "the bot"} is not valid`);
 }
 
-export type NewBotApproval = "ask" | "auto" | "full";
+export type NewBotApproval = "ask" | "auto";
 
-/** The saved level a bot made without the New bot dialog starts at. Custom needs the desktop permission flow and a
- * hosted workspace starts no bot at Full access, so those keep the workspace default. */
-export function newBotApproval(saved: NewBotDefaults | undefined, hosted: boolean): NewBotApproval | undefined {
+/** The saved level a bot made without the New bot dialog starts at. Custom needs the desktop permission flow, so it
+ * keeps the workspace default; a saved Full access already reads as Approve for me. */
+export function newBotApproval(saved: NewBotDefaults | undefined, _hosted: boolean): NewBotApproval | undefined {
   const mode = saved?.profile.approvalMode;
-  return mode === "custom" || (mode === "full" && hosted) ? undefined : mode;
+  return mode === "custom" ? undefined : mode;
 }
 
 export function resolveBotCreationDefaults(saved: NewBotDefaults | undefined, body: Record<string, unknown>) {

@@ -233,7 +233,7 @@ describe("sharing my New bot defaults as a preset", () => {
   const defaults = (overrides: Partial<NewBotDefaults> = {}): NewBotDefaults => ({
     profile: {
       name: "Sky", title: "Support", description: "Answers customers.", soul: "Be kind.\n", color: "blue", mascotExpression: "happy",
-      modelSelection: { instanceId: "claude", model: "opus" }, computer: "local", cwd: "/Users/me/secret", approvalMode: "full",
+      modelSelection: { instanceId: "claude", model: "opus" }, computer: "local", cwd: "/Users/me/secret", approvalMode: "auto",
       alwaysAllow: ["Bash(*)"], chiefOfStaff: true, managedSections: ["Ops"], composio: true, browser: true,
       browserProfile: "work", mcpServers: ["crm"], section: "Support", parkDirectMessages: true, avatarCrop: "rounded",
     },

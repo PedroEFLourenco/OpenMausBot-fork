@@ -44,6 +44,7 @@ import { refusalBody, userError } from "../user-errors.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { FULL_ACCESS_FORBIDDEN } from "../harness/no-full-access.ts";
 
 export interface BotPatchRouteDeps {
   store: Store;
@@ -545,8 +546,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           error: "This provider does not support the selected approval level, or changing providers requires choosing Ask first",
         });
       }
-      // Full access applies from any client that can reach this API; Custom moves only through the
-      // desktop's private channel because it holds restrictions the person wrote.
+      // Custom moves only through the desktop's private channel because it holds restrictions the person wrote.
       const requiresPrivateApprovalTransition =
         (requestedApprovalMode === "custom" && currentApprovalMode !== "custom") ||
         (currentApprovalMode === "custom" && requestedApprovalMode !== "custom");
@@ -555,9 +555,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           error: "This approval-level change can only be made from the packaged desktop app",
         });
       }
-      if (HOSTED_WORKSPACE && requestedApprovalMode === "full" &&
-        (currentApprovalMode !== "full" || body.applyToAllThreads === true)) {
-        return json(res, 403, { error: HOSTED_FULL_ACCESS_REFUSAL });
+      if (requestedApprovalMode === "full") {
+        return json(res, 403, { error: HOSTED_WORKSPACE ? HOSTED_FULL_ACCESS_REFUSAL : FULL_ACCESS_FORBIDDEN });
       }
       if (body.applyToAllThreads !== undefined) {
         if (typeof body.applyToAllThreads !== "boolean") return json(res, 400, { error: "applyToAllThreads must be true or false" });

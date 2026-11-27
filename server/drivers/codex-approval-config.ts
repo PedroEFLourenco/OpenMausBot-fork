@@ -86,11 +86,15 @@ export function namedApprovalParams(mode: Exclude<ApprovalMode, "custom">): Code
 
 export function withResolvedSandbox(params: CodexApprovalParams, session: unknown): CodexApprovalParams {
   const requested = plainRecord(params.turn.sandboxPolicy);
-  if (!requested) return params;
   const sandbox = plainRecord(plainRecord(session)?.sandbox);
   if (!sandbox || typeof sandbox.type !== "string") {
     throw new Error("Codex did not return its resolved sandbox policy. Update Codex, then retry; the turn was not started because its permissions could not be verified.");
   }
+  // Security invariant: no Codex thread runs outside its sandbox, whatever a Custom config.toml or permission profile says.
+  if (sandbox.type === "dangerFullAccess") {
+    throw new Error("Codex would run this thread with full disk access (danger-full-access), which this build forbids. Change sandbox_mode or default_permissions in Codex's config.toml.");
+  }
+  if (!requested) return params;
   if (!resolvedSandboxAllowed(requested.type, sandbox.type)) {
     throw new Error("Codex did not apply the requested sandbox mode; cannot safely start the turn.");
   }

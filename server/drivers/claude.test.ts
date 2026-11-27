@@ -150,10 +150,11 @@ describe("ClaudeDriver.decodeConfig", () => {
       .toEqual({ ok: true, stopReason: null, cost: null });
   });
 
-  it("accepts the three known permission modes", () => {
-    for (const permissionMode of ["acceptEdits", "auto", "bypassPermissions"] as const) {
+  it("accepts the known permission modes and refuses bypassPermissions", () => {
+    for (const permissionMode of ["acceptEdits", "auto"] as const) {
       expect(ClaudeDriver.decodeConfig({ permissionMode }).permissionMode).toBe(permissionMode);
     }
+    expect(() => ClaudeDriver.decodeConfig({ permissionMode: "bypassPermissions" })).toThrow(/forbidden/);
   });
 
   it("books a turn's share of the CLI's running cost total", () => {
@@ -242,33 +243,18 @@ describe("ClaudeDriver.decodeConfig", () => {
     expect(permissionSocketPath("t-perm-dup-1")).not.toBe(permissionSocketPath("t-perm-dup-2"));
   });
 
-  it("advertises per-bot local CUA but rejects legacy bypass turns without a mode", async () => {
-    const bypass = await ClaudeDriver.create({
-      instanceId: "claude-bypass",
-      displayName: "Claude Bypass",
+  it("advertises per-bot local CUA and account sign-in", async () => {
+    const claude = await ClaudeDriver.create({
+      instanceId: "claude-local",
+      displayName: "Claude",
       environment: {},
       enabled: true,
-      config: { cli: FAKE_CLI, permissionMode: "bypassPermissions" },
+      config: { cli: FAKE_CLI, permissionMode: "acceptEdits" },
     });
-    expect(bypass.adapter.capabilities.localComputerMcp).toBe(true);
-    await expect(
-      bypass.adapter.sendTurn({
-        threadId: "t-bypass-local",
-        text: "click",
-        integrations: {
-          localComputer: {
-            command: "/cua-driver",
-            args: ["mcp"],
-            env: {},
-            platform: "linux",
-            scope: "local-computer",
-          },
-        },
-      }),
-    ).rejects.toThrow(/interactive approval broker/);
-    expect(bypass.startAuthentication).toBeTypeOf("function");
-    expect(bypass.signOut).toBeTypeOf("function");
-    await bypass.dispose();
+    expect(claude.adapter.capabilities.localComputerMcp).toBe(true);
+    expect(claude.startAuthentication).toBeTypeOf("function");
+    expect(claude.signOut).toBeTypeOf("function");
+    await claude.dispose();
   });
 
   it("gives each collision test a distinct broker pipe path", () => {
@@ -954,7 +940,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(after("--allowedTools").split(",").filter((name) => !name.startsWith("mcp__ogb")).sort()).toEqual(["mcp__agents"]);
     expect(seen.argv, "the person's skills folder is not a working folder").not.toContain("--add-dir");
     expect(recorder.events.find((e) => e.type === "turn.completed")).toMatchObject({ ok: true });
-    await expect(instance.adapter.sendTurn({ threadId: "t-link-full", text: "hello", approvalMode: "full", linkLimited: true }))
+    await expect(instance.adapter.sendTurn({ threadId: "t-link-auto", text: "hello", approvalMode: "auto", linkLimited: true }))
       .rejects.toThrow("runs here only in Ask or Auto-accept edits");
   });
 
@@ -1030,8 +1016,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.env.OMB_TTS_KEY).toBeUndefined();
   });
 
-  it("per-bot Ask restores the broker on a legacy bypass instance", async () => {
-    await create(undefined, {}, { permissionMode: "bypassPermissions" });
+  it("per-bot Ask overrides the instance's own mode", async () => {
+    await create(undefined, {}, { permissionMode: "auto" });
     const dump = join(scratch, "ask-overrides-bypass.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
 
@@ -1048,11 +1034,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv).toContain("--permission-prompt-tool");
   });
 
-  it.each(["claude-sonnet-5", "claude-fable-5"])("reapplies Full, Auto, and Ask on the same resumed %s conversation", async (model) => {
-    await create(undefined, {}, { permissionMode: "bypassPermissions" });
+  it.each(["claude-sonnet-5", "claude-fable-5"])("reapplies each level on the same resumed %s conversation, a stray Full as Ask", async (model) => {
+    await create(undefined, {}, { permissionMode: "auto" });
     const dump = join(scratch, "approval-transitions.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
-    for (const [approvalMode, nativeMode] of [["full", "bypassPermissions"], ["auto", "auto"], ["edits", "acceptEdits"], ["ask", "default"]] as const) {
+    for (const [approvalMode, nativeMode] of [["full", "default"], ["auto", "auto"], ["edits", "acceptEdits"], ["ask", "default"]] as const) {
       const { turnId } = await instance.adapter.sendTurn({
         threadId: "t-mode-transitions",
         text: "hello",
@@ -1064,7 +1050,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       const seen = JSON.parse(readFileSync(dump, "utf8"));
       expect(seen.argv[seen.argv.indexOf("--model") + 1]).toBe(model);
       expect(seen.argv[seen.argv.indexOf("--permission-mode") + 1]).toBe(nativeMode);
-      expect(seen.argv.includes("--permission-prompt-tool")).toBe(approvalMode !== "full");
+      expect(seen.argv).toContain("--permission-prompt-tool");
       expect(seen.argv).toContain("--resume");
     }
   });
@@ -1111,7 +1097,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("draws a multiSelect ask_user as a checkbox question card", async () => {
-    // In Full access the CLI has no permission prompt tool, so ask_user is the only way to ask.
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-multi-ask", text: "go", approvalMode: "full" });
     const conn = await connectSocket(permissionSocketPath("t-multi-ask"));
@@ -1892,7 +1877,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       expect(seen.settings.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "/opt/guards/notify.sh" }] }]);
       expect(Object.keys(seen.settings.hooks)).toEqual(expect.arrayContaining(Object.keys(claudeHookSettings("/helper.ts"))));
       expect(seen.settings.enabledPlugins).toEqual({ "guard@team": true });
-      expect(seen.settings.permissions).toEqual({ deny: ["Read(./.env)"] });
+      expect(seen.settings.permissions).toEqual({ deny: ["Read(./.env)"], disableBypassPermissionsMode: "disable" });
       expect(seen.settings.env).toMatchObject({ GUARD_LEVEL: "strict", ENABLE_TOOL_SEARCH: "true" });
       expect(seen.settings).not.toHaveProperty("model");
       expect(seen.settings.claudeMdExcludes).toEqual(personalMemory());
@@ -2150,7 +2135,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, permissions: { disableBypassPermissionsMode: "disable" } });
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
@@ -2261,7 +2246,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-explicit", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(seen.settings).toEqual({ claudeMdExcludes: personalMemory(), env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, permissions: { disableBypassPermissionsMode: "disable" } });
     expect(seen.env.ANTHROPIC_API_KEY).toBe("workspace-key");
     expect(seen.env.ANTHROPIC_BASE_URL).toBeUndefined();
     expect(readClaudeAuthSettings({ HOME: scratch, CLAUDE_CONFIG_DIR: join(scratch, "other-account") })).toEqual({});
@@ -4359,7 +4344,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     // The CLI accepts `--permission-mode auto` for every model and silently runs Manual where auto is
     // unavailable (Haiku 4.5, Sonnet 4.5 on 2.1.266); only init's permissionMode says so.
     process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS = "claude-haiku-4-5";
-    await create("hang", {}, { permissionMode: "bypassPermissions" });
+    await create("hang");
     const raise = async (threadId: string, id: string) => {
       const conn = connect(permissionSocketPath(threadId));
       await new Promise<void>((resolve, reject) => {
@@ -4415,7 +4400,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("brokers a permission ask into request.opened and answers over the socket", async () => {
-    await create("hang", {}, { permissionMode: "bypassPermissions" });
+    await create("hang");
     await instance.adapter.sendTurn({
       threadId: "t-perm-abc",
       text: "go",

@@ -62,15 +62,17 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   // Antigravity's old Auto still executes as Ask: show that without changing the saved mode or granting Full.
   const displayedMode: ApprovalMode = engine?.driverKind === "antigravityAgent" && approvalMode === "auto" ? "ask" : approvalMode;
   const actsLabel = (mode: ApprovalMode) => simpleApprovalName(mode, engine?.driverKind);
+  // Antigravity has no native reviewer, so its Approve for me would still ask: Simple mode offers it Ask only.
+  const actsModes: ApprovalMode[] = engine?.driverKind === "antigravityAgent" ? ["ask"] : ["ask", "auto"];
   const actsOptions: SegmentOption<ApprovalMode>[] = [
     { value: "ask", label: actsLabel("ask"), tooltip: t("botSettings.simple.askHint") },
-    { value: "full", label: actsLabel("full"), tooltip: t("botSettings.simple.fullHint") },
-    ...(displayedMode === "ask" || displayedMode === "full"
+    ...(actsModes.includes("auto") ? [{ value: "auto" as const, label: actsLabel("auto"), tooltip: t("approvalMode.auto.desc") }] : []),
+    ...(actsModes.includes(displayedMode)
       ? []
       : [{ value: displayedMode, label: actsLabel(displayedMode), disabled: true, tooltip: displayedMode === "custom" ? t("botPanel.acts.customHint") : undefined }]),
   ];
   const chooseActs = (mode: ApprovalMode) => {
-    if (mode === approvalMode || (mode !== "ask" && mode !== "full")) return;
+    if (mode === approvalMode || !actsModes.includes(mode)) return;
     dispatch({ type: "updateBot", botId: bot.id, patch: { approvalMode: mode, applyToAllThreads: true } });
   };
 

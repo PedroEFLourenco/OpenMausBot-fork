@@ -68,7 +68,25 @@ them.
 - An export never carries keys, tokens, passwords or paths on this computer. An import applies permissions and turns
   on routines only when the person ticks those boxes.
 
-## 7. Everything else follows upstream
+## 7. No Full access and no bypass mode
+
+No bot runs at Full access, and no engine runs in its own bypass mode. `server/fork-no-full-access.test.ts` checks it.
+
+- `supportsApprovalMode` (`packages/phone-protocol/src/approval-mode.ts`) is false for `full` on every engine, so no
+  selector, route, hand-off or desktop grant offers or applies it. A stored or default Full access reads as Approve
+  for me (`DEFAULT_APPROVAL_MODE` is `auto`).
+- `autoVerdict` (`server/auto-approve.ts`) approves nothing for `full`.
+- `server/harness/registry.ts` wraps every engine in `withNoFullAccess` (a `full` turn runs as Ask) and calls
+  `refuseBypassConfig` (an engine with `fullAuto` or `bypassPermissions` in its settings stays unavailable).
+- `server/drivers/claude.ts` never passes `bypassPermissions`, always passes `--permission-prompt-tool`, and writes
+  `permissions.disableBypassPermissionsMode: "disable"` into its settings file.
+- `withResolvedSandbox` (`server/drivers/codex-approval-config.ts`) refuses a Codex thread that resolves to
+  `dangerFullAccess`, whatever a Custom `config.toml` or permission profile says.
+- When upstream adds an engine or a new way to reach its bypass mode, close it the same way and extend the test.
+- Upstream tests that expect Full access or a bypass mode fail in this fork on purpose. Leave them as upstream wrote
+  them (§8), and never bring Full access back to make them pass.
+
+## 8. Everything else follows upstream
 
 Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
 make an update pass.

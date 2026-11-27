@@ -108,8 +108,7 @@ export function autoVerdict(
   if (ASKS_A_PERSON.has(bareToolName(tool))) {
     return { approve: null, source: "no-grant" };
   }
-  // Full's promise is literal, sandbox widening included; entering Full is consent-gated by the bot PATCH endpoint.
-  if (mode === "full") return { approve: `approved ${tool} (full access)`, source: "full-access" };
+  // Security invariant: no level answers every request; Full access is forbidden (supportsApprovalMode) and grants nothing here.
   if (context?.requiresExplicitApproval) return { approve: null, source: "explicit-approval-block" };
   if (isOutboundTool(tool)) return { approve: null, source: "outbound-guard" };
   if (context?.commandAllowed) return { approve: `approved ${tool} (saved command)`, source: "command-allowlist" };

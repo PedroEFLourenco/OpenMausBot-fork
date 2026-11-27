@@ -30,8 +30,9 @@ const RUNNING_APP = "/Applications/OpenMausBot\\+?\\.app/Contents/MacOS/";
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
 const CLAUDE_TIMEOUT_MS = 60 * 60 * 1000;
-/** Tests that prove the fork's own guarantees: token use, the guards, the updater. */
+/** Tests that prove the fork's own guarantees: token use, the guards, no Full access or bypass mode, the updater. */
 const KEY_TESTS = [
+  "server/fork-no-full-access.test.ts",
   "scripts/testing/fork-privacy-guard.test.ts",
   "scripts/testing/file-size-ratchet.test.ts",
   "server/drivers/held-instructions.test.ts",

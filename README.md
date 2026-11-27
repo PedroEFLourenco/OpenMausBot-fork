@@ -93,6 +93,8 @@ OpenMausBot developer. It keeps every official update and adds these changes:
 - Its own updater: it merges the official source, keeps these changes, checks them and builds the app on your Mac,
   with rollback to earlier builds.
 - Export and import of bots and departments as one local file.
+- No Full access and no bypass mode on any engine. A bot runs at Approve for me unless you choose Ask or Auto-accept
+  edits.
 
 There is no download: you build the app on your own Mac. Do not install the official download over it, because the
 official app replaces these changes.

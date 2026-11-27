@@ -8,6 +8,7 @@ import { TOOL_GROUP_LABELS, TOOL_GROUPS, type ToolGroup } from "../../shared/too
 import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../../shared/wire.ts";
 import type { BotRecord } from "../store.ts";
 import { withoutKeys, type BatchWriteResult, type RegistryDeps, type SettingEntry, type WritableSpec } from "./registry.ts";
+import { FULL_ACCESS_FORBIDDEN } from "../harness/no-full-access.ts";
 
 const botId = z.string().regex(/^[\w-]{1,120}$/);
 const botIds = z.union([z.literal("all"), z.array(botId).min(1).max(200)]);
@@ -198,9 +199,10 @@ export function botEntries(deps: Pick<RegistryDeps, "bots" | "engines" | "patchB
       id: "bots.approvalModes", label: "Approval mode", help: "What one or more bots may do without asking you, on every one of their conversations.", where: "bot-settings",
       synonyms: ["permissions", "full access", "approve", "ask", "approval", "autonomy", "approve for me", "auto-accept edits"],
       value: forBot({ mode: z.enum(["ask", "edits", "auto", "full"]) }),
-      allowed: `{${BOT_TARGET},"mode"} with mode ask (Ask for approval), edits (Auto-accept edits), auto (Approve for me) or full (Full access). Custom is chosen only in the desktop app`,
+      allowed: `{${BOT_TARGET},"mode"} with mode ask (Ask for approval), edits (Auto-accept edits) or auto (Approve for me). Full access is forbidden in this build. Custom is chosen only in the desktop app`,
       read: everyBot((one) => approvalName(approvalModeFor(one))),
       effect: (one, { mode }) => {
+        if (mode === "full") return { refusal: `${FULL_ACCESS_FORBIDDEN} Tell the user.` };
         if (approvalModeFor(one) === "custom") return { refusal: `${one.name} is on Custom approval, which is changed only in the desktop app, in ${one.name}'s Settings. Tell the user where.` };
         // The route takes Approve for me on this computer's own desktop only with the warning its Settings dialog shows.
         if (mode === "auto" && one.computer === "local") return { refusal: `Approve for me while ${one.name} uses this computer's own desktop needs a warning only ${one.name}'s Settings shows. Tell the user to choose it there.` };

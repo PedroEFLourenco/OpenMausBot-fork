@@ -65,7 +65,7 @@ describe("export and import of a department through one file", () => {
       expect(profile.status, JSON.stringify(profile.body)).toBe(200);
       const settings = await call("PATCH", `/api/bots/${id}`, { voiceNotes: true, parkDirectMessages: true });
       expect(settings.status, JSON.stringify(settings.body)).toBe(200);
-      const permission = await call("PATCH", `/api/bots/${id}`, { approvalMode: "auto" });
+      const permission = await call("PATCH", `/api/bots/${id}`, { approvalMode: "ask" });
       expect(permission.status, JSON.stringify(permission.body)).toBe(200);
     }
 
@@ -76,7 +76,7 @@ describe("export and import of a department through one file", () => {
     const ana = file.setup.agents.find((agent) => agent.name === "Ana Analyst")!;
     expect(ana.profile).toMatchObject({ replyStyle: "conversational", voice: "calm and short" });
     expect(ana.settings).toMatchObject({ voiceNotes: true, parkDirectMessages: true });
-    expect(ana.permissions).toMatchObject({ approvalMode: "auto" });
+    expect(ana.permissions).toMatchObject({ approvalMode: "ask" });
     expect(ana.model?.engine).toBeTruthy();
     const text = JSON.stringify(file);
     expect(text).toContain("SOUL_MARK_0");
@@ -97,7 +97,7 @@ describe("export and import of a department through one file", () => {
     const copy = imported.find((bot) => bot.name.startsWith("Ana Analyst"))!;
     expect(copy.soul).toContain("SOUL_MARK_0");
     expect(copy.title).toBe("Analyst");
-    expect(copy).toMatchObject({ replyStyle: "conversational", voice: "calm and short", voiceNotes: true, parkDirectMessages: true, approvalMode: "auto" });
+    expect(copy).toMatchObject({ replyStyle: "conversational", voice: "calm and short", voiceNotes: true, parkDirectMessages: true, approvalMode: "ask" });
     expect(copy.section).toBeTruthy();
     expect(copy.section).not.toBe("Research");
 
@@ -107,7 +107,7 @@ describe("export and import of a department through one file", () => {
     const second = ((await call("GET", "/api/bots")).body.bots as Array<Record<string, any>>).filter((bot) => !known.has(bot.id));
     const safeCopy = second.find((bot) => bot.name.startsWith("Ana Analyst"))!;
     expect(safeCopy).toMatchObject({ replyStyle: "conversational", voiceNotes: true });
-    expect(safeCopy.approvalMode).not.toBe("auto");
+    expect(safeCopy.approvalMode).not.toBe("ask");
   }, 120_000);
 
   it("refuses a file that is not an export", () => {

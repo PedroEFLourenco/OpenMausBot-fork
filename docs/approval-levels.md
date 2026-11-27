@@ -1,5 +1,9 @@
 # Approval levels
 
+> **OpenMausBot+:** this fork has no Full access and runs no engine in its own bypass mode. A bot without a level,
+> or with a saved Full access, runs at Approve for me. The rules are in
+> [docs/fork/INVARIANTS.md](fork/INVARIANTS.md#7-no-full-access-and-no-bypass-mode).
+
 Approval levels belong to a bot and apply to its next provider turn, including
 when that provider resumes an existing native thread. You can also change one
 while the bot is working (see below). Each level is one of the
