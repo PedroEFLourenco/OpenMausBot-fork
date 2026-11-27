@@ -1,9 +1,24 @@
 {
   "hosts": [
     {
+      "host": "app.netlify.com",
+      "heldAt": "2026-11-27",
+      "upstream": "f07ef1426"
+    },
+    {
+      "host": "bakery.example.mausbot.page",
+      "heldAt": "2026-11-27",
+      "upstream": "f07ef1426"
+    },
+    {
       "host": "relay1.openmausbot.com",
       "heldAt": "2026-11-26",
       "upstream": "fcce0b6de"
+    },
+    {
+      "host": "team-rota.netlify.app",
+      "heldAt": "2026-11-27",
+      "upstream": "f07ef1426"
     }
   ]
 }
