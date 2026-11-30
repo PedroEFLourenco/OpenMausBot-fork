@@ -1,220 +1,153 @@
-# Plan: Your own server, with a template library
+# Plan: A shared server, with private copies
 
 ## Goal
 
-1. Your bots run on a server you control, so your computer can be off.
-2. The server keeps a library of bot and department templates.
-3. People you invite can see that library and add a template to their own MausBot. They do not see your bots, chats or
-   files.
+People use a server you run (Ubuntu, macOS or Windows). Each person has a private space. A group is a set of people who share the resources assigned to that group. The server itself holds what everyone on the server may use.
 
-## What exists today
+Applying a template creates a new agent for the person who applied it. Their chats, instruction edits and files stay on that copy. Another person applying the same template gets a different copy.
 
-**The server.** `openmausbot serve` runs a complete MausBot on a VPS or a home machine
-([self-hosting.md](../self-hosting.md)). Bots, rooms, routines, connected apps and the bots' browser all run on it.
-**Make <server> my home** moves this computer's bots there, but only while the server is yours alone
-(`server/own-home.ts:20-31`). One admin, no `signIn.members`, no Team Cloud.
+## Names
 
-**Templates.** **Share** builds a template folder (`bot.md` or `team.md`, skills, pictures). The export removes keys,
-paths, emails, phone numbers and names (`server/share.ts:422`). **Import…** adds a folder from a GitHub link, a local
-folder, a `{files}` body or a library slug (`server/routes/share.ts:67-86`). The target always checks the folder again
-(`shared/share-folder.ts`).
-
-**The library.** `server/team-templates.ts` keeps templates in `team-files/templates/<slug>/`, with an index in
-`share/team-library.json`. Replacing or removing a template keeps the old one as `<slug>.previous/`.
-
-## What is missing
-
-| Gap | Where |
+| Word | Meaning |
 |---|---|
-| The library exists only on a Team Cloud. This fork removed the hosted Cloud, so the library is never on. | `server/host/share.ts:71`, `server/index.ts:12153` |
-| Every `/api/share/*` route needs the admin scope, so members cannot read the library. | `server/request-auth.ts:539-546` |
-| No route returns a library template's files. Only the importer on that same server reads them. | `server/team-templates.ts:96`, `server/routes/share.ts:104` |
-| No access is narrow enough for "browse templates only". A member sees every bot whose visibility is "everyone". A non-empty members list also turns off **Make my home**. | `server/bot-visibility.ts:73-81`, `server/index.ts:853-855` |
-| A page reaches only its own server. The Import dialog cannot list another server's library or write to another place. | `src/lib/relay-server.ts:56-60`, `electron/preload.cjs:96` |
-| The standard Docker setup runs upstream's image, not this fork. `docker compose pull` and `deploy/update.sh` pin `ghcr.io/milind-soni/openmausbot`. | `deploy/docker-compose.yml:24`, `deploy/update.sh:40-41` |
-| The fork's updater builds only the Mac app. The fork's routes (network guard, updates) answer only on the desktop. | `scripts/fork-update.mjs`, `server/routes/fork.ts:68` |
+| User | A person, identified by email. |
+| Group | People who share one set of resources. This is not a room. In the current code a "group" is a room: one conversation among bots. A room stays a room. |
+| Agent | One bot. |
+| Agent team | A roster of bots that work together and share one home. A room is a conversation inside that roster. |
+| Template | A recipe (`bot.md` or `team.md`, skills, pictures) that creates a new agent or agent team. |
+| Configured model | An engine choice plus its credential, ready to use. |
+| Settings file | An engine file such as Claude's `settings.json`, attached to a model or to a bot. |
 
-## Decisions
+## Hierarchy
 
-**D1. The server runs this fork's build.** Upstream's image has Full access, the hosted Cloud calls and no network
-guard. Build the image from `fork/main` and never pull upstream's image on the server.
+A resource has one home: a user, one group, or the server.
 
-**D2. The library is on every self-hosted server of this fork.** A new switch, `features.templateLibrary`, is on by
-default. The library takes the server's name ("From hetzner-1's templates"). It is never on in the desktop app, a
-Cloud home or a hosted workspace.
+```
+Server
+  Users
+    Agent teams, agents, configured models, templates
+  Groups
+    Users (assigned), agent teams, agents, configured models, templates
+  Agent teams, agents, templates, configured models
+```
 
-**D3. A new access: library reader.** A reader's sign-in reaches the library's read routes and nothing else. This copies
-the bot-link pattern (`server/routes/bot-link.ts:46-49`): a session with `userId` `library:<inviteId>`, the `client`
-scope, and a refusal function in the `restricted` hook. A reader is not a member, so the server stays yours alone and
-**Make my home** still works.
+The server row is what everyone on the server can use. There is no extra public flag.
 
-**D4. Who reads, who writes.** Admins add, replace and remove templates (as today). Admins, members and readers list
-templates and read their files.
+## Who may do what
 
-**D5. Cross-place work runs in Electron main.** Main already does this for **Make my home** and the two-places
-bridge (`electron/own-home-main.mjs`, `electron/two-places-main.mjs`). Main reads the library list and files and gives
-them to This computer's page. The page previews and adds them on its own server with the existing `{files}` import. No
-server calls another server, so the server's network guard needs no new host.
+- A user owns their home. They see and edit only what is homed on them, plus anything offered or homed where they are a member, plus the server's own resources.
+- A group contributor uses the group's resources and cannot change them, invite, or delete.
+- A group admin edits the group's resources and invites people into that group. A group admin is not a server admin and does not see other groups or other users' private resources.
+- A server admin sees and edits the whole server, and can create a user or an invite.
 
-**D6. Two kinds of library source in the desktop app.**
-- A server you already connected to. Main uses that place's session cookie.
-- A library you were invited to. Main exchanges the invite for a reader token and keeps the token. A page never sees
-  it. This source never appears on the rail.
+These rules live in `server/fork-scopes.ts`. Routes and turns call them. They do not grow a second copy of the logic.
 
-**D7. Keep upstream's code.** New code goes in fork modules. Upstream files get one-line hooks only. Upstream's Team
-Cloud library keeps working as it is.
+## Sharing and copies
+
+- An agent and an agent team have one audience, their home. Publishing one moves that home to a group or to the server. It does not sit in two groups. Two groups with different people would share one transcript.
+- A template keeps its home and may also be offered to several groups and to the server. Applying it creates a new agent homed on the person who applied it.
+- A configured model has one home, like an agent. Its credential is that home's. Publishing it moves the home. It is not copied.
+- Making a resource private again sets its home back to its owner and clears offers. Access ends then. Text already copied into a chat, a memory or another bot's files stays where it was copied.
+- The second person who can sign in turns **Make this server my home** off (`server/own-home.ts`, `sharedMembership` in `server/index.ts`). The desktop is a client. Privacy is the per-user and per-group homes above, not a server that stays empty of other people.
+
+## Files
+
+A bot's folder is readable by bots with the same home, and downloadable by people who can use those bots. A private bot's folder stays with that user. A bot homed on a group is readable by the bots homed on that group, so a vault one of them creates is visible to that agent team and to the people who can use those bots. Other groups and the rest of the server stay out.
+
+Hiding a bot in the list is not enough. Today every bot's shell can read the same disk (`docs/self-hosting.md`, "Who can see a bot"). The folder has to be closed to bots from other homes. The bot box is the existing mechanism to build on.
+
+## Models and keys
+
+A bot uses a model homed on the same place as the bot, or a model homed on the server. A private bot uses that user's models and the server's models. A group bot uses that group's models and the server's models. It never uses another user's model, or another group's.
+
+A user sets the credential when they configure their own model. A group admin configures the group's models. A server admin configures the server's models. A personal key is never attached to a shared bot.
+
+Today a provider key in Settings is for the whole workspace (`docs/self-hosting.md`, "Provider keys"). That stays the server-level model. User and group models are added beside it.
+
+## Settings files
+
+A settings file is uploaded onto a configured model or onto a bot.
+
+- A model's file applies to every bot that uses that model, inside that model's home only.
+- A bot's file applies to that bot alone. Where the two set the same field, the bot's value wins.
+- The file contributes hooks, plugins, permission rules and environment entries, the same set `botSettingsFor` already keeps (`server/drivers/claude-bot-settings.ts`). Bypass mode stays off. An entry cannot replace a credential the model already carries.
+- A hook is a command. Only a server admin uploads a file onto a server model. A group admin uploads onto a group model. A user uploads onto their own models and their own bots.
+
+## Getting onto the server
+
+Two ways, both bound to an email:
+
+- An admin creates an invite link. The link names the address and the resources the person receives (templates they may apply, agents they may use, groups they join, and the role). The one-time code goes to that inbox. Opening the link signs that address in and applies the grant. The server page does not read the link or redeem the code. The person redeems it from their app.
+- An admin creates the user directly, with the same kind of grant.
+
+A group admin's invite adds someone to that group only. Access is raised later by editing the grant or the resource's home. A link that anyone can open and then reach a running bot is not this feature.
+
+## Updates
+
+The server updates the way the desktop fork already updates (`scripts/fork-update.mjs`, `docs/fork/README.md`).
+
+1. Merge the newest official source into `fork/main`.
+2. Keep `docs/fork/INVARIANTS.md`. A new host the fork has not reviewed stays blocked.
+3. Conflict fixing is a setting: off, Claude Code, or another coding agent the admin names. The rules in the prompt stay the same. Today the updater always runs `claude` through `/bin/zsh` when the switch is on.
+4. The checks pass before a build is offered. The last three builds stay for a rollback. A failed fix or a failed build does not restart the running server.
+5. Connected apps hear two notices on the event stream. When conflict fixing starts, a notice says so and nothing restarts. When the fix and the build have both succeeded, a notice says the server will restart in five minutes. When that window ends, open connections close and the new build replaces the running one.
+
+The desktop updater only installs a Mac app (`OpenMausBot+.app`, `launchd`, `/bin/zsh`). The server install step has to grow the same sequence for Ubuntu, macOS and Windows. Alpine is out of scope. On Ubuntu the server is the Node process this repo already builds. The container image is Debian and is not the only install path.
+
+The fork settings API (`/api/fork`) currently answers 404 on a server for the whole tree, including routine models (`server/routes/fork.ts`). The updater's install step is server-side. Routine routes stay available, because the bots run on the server. The network guard on a server must block unknown hosts the way the desktop app does after its first week. Today a server only logs them, because only the desktop sets `blockFrom`.
+
+The merge runs in a checkout of `fork/main`, not on the live server process. The build needs several gigabytes (`Dockerfile`).
+
+## What already exists
+
+- Email invites and roles: Settings → People (`docs/self-hosting.md`, "Inviting people"). Adding a member sets `sharedMembership` and turns **Make my home** off.
+- Who sees a bot: everyone, admins, or a list of addresses (`server/bot-visibility.ts`). That is the audience to replace with a home, not a second system.
+- Creating a bot requires the admin scope on a self-hosted server. A non-admin can create one only on a Team Cloud (`server/routes/bots-create.ts`).
+- Templates are checked again on import, routines arrive paused, and the export strips keys and paths (`server/routes/share.ts`, `server/package-import.ts`, `server/share.ts`).
+- The template library storage (`server/team-templates.ts`) turns on only when `createShareWiring` is given a team (`server/host/share.ts`). Passing a fake team also clears the publisher's name. The library turns on through its own hook. `config.team` stays unset, because that flag turns on the Team Cloud screens.
 
 ## Phases
 
-Each phase ends with passing tests, updated docs and a check on an isolated fixture
-([verification](../verification/README.md)).
+Each phase ends with passing tests. Server behaviour is checked on an isolated fixture (`docs/verification/README.md`). New code lives in fork modules. Upstream files get a thin hook only.
 
-### Phase 0: Run the fork on the server
+### Phase 1: The scope rules
 
-1. Add `deploy/fork/docker-compose.fork.yml`. It sets `image: openmausbot-fork:<git sha>` and `pull_policy: never`, so
-   Compose never pulls upstream.
-2. Add `scripts/fork/server-image.sh`.
-   - It builds the image from a clean `fork/main` checkout, after the fork's checks pass.
-   - It builds for the server's CPU (`docker buildx build --platform linux/amd64`).
-   - It ships the image with `docker save | ssh <host> docker load`, then restarts with the override.
-   - It keeps the last 3 images on the server for a rollback.
-3. Make `deploy/update.sh` refuse to run on a fork install. It must say: "This server runs the fork. Update it with
-   scripts/fork/server-image.sh."
-4. Let server admins see the network guard. Split the `desktop` gate in `server/routes/fork.ts`. The updater stays
-   desktop-only. The guard's log, mode and approved hosts open to the server's admin. Today the guard on a server only
-   logs, because only the desktop app sets `blockFrom` (`electron/fork-build.mjs:108-109`, `electron/main.mjs:2824`).
-5. Document it in `docs/fork/README.md` under "Run the fork on a server".
+`server/fork-scopes.ts` decides who can see, use, edit, invite, publish and make private, which model a bot may use, which bots share a folder, and how a model's settings and a bot's settings combine.
 
-**Done when** a VPS runs the fork's image, a desktop pairs with it, **Make my home** moves the bots, and the server
-refuses to start a Full access turn.
+**Done when** `server/fork-scopes.test.ts` passes. Nothing in the running server calls it yet.
 
-### Phase 1: The library on a self-hosted server
+### Phase 2: Homes on the running server
 
-1. Add `server/fork-library.ts`. It exports `templateLibrary(cfg, place)`, which gives `{ name }` when D2 holds, else
-   null.
-2. In `server/index.ts`, pass `team: CLOUD_TEAM ?? templateLibrary(...)` to `createShareWiring`. This is a one-line
-   hook. `personOf` stays null off a Team Cloud.
-3. Add `features.templateLibrary` to `featureConfigSchema` and `AppConfig.features` (`server/config.ts:200-229, 470`),
-   with a reader `templateLibraryEnabled`. Document it in `docs/feature-flags.md`.
-4. Send `templateLibrary: { name }` in the config status. Do not set `config.team`, because `config.team` turns on the
-   Team Cloud screens.
-5. Make `useTeamTemplatesOwner` (`src/components/TemplateCard.tsx:234`) read `config.team?.name ??
-   config.templateLibrary?.name`. **Add to {name}'s templates** and **From {name}'s templates** then show for the
-   server's admins.
+Persist groups, membership and each resource's home. A member's new agent is homed on that member. Bot lists, threads, files and the event stream answer from `canSee`. A group admin is not given the server admin scope.
 
-**Done when** an admin on the server adds a bot to the library, sees it under Import, adds it again from there, and
-removes it.
+### Phase 3: Invites and users
 
-### Phase 2: Library readers and read routes
+Email-bound invites and admin-created users carry a grant. Joining applies it. A group admin invites into that group only. Codes are hashed, single use, and use the pairing lockout.
 
-1. Add `server/routes/fork-library.ts`, with these routes:
+### Phase 4: Templates and models
 
-   | Route | Who | Answer |
-   |---|---|---|
-   | `GET /api/library` | admin, member, reader | `{ name, environmentId, templates: [{ slug, name, scope, tagline, addedAt, version, faces }] }` |
-   | `GET /api/library/<slug>/files` | admin, member, reader | `{ slug, files }`, pictures as `data:` URLs (`textFiles` in `server/routes/fork.ts:40`) |
-   | `POST /api/library/invites` | admin | `{ code, link, expiresAt }`. The link is `https://<server>/library#invite=<code>`. |
-   | `GET /api/library/readers` | admin | each reader's label, when they joined, when they last read |
-   | `DELETE /api/library/readers/<id>` | admin | ends that reader's session |
-   | `POST /api/library/join` | anyone with a code | `{ token, environmentId, name }` |
+Templates and models can be homed on a user, a group or the server. Applying a template creates a private agent. Starting a turn refuses a model `modelAllowed` rejects.
 
-2. Keep invites in `share/library-invites.json` (mode 600).
-   - Store each code as a SHA-256 hash, as pairing codes are (`server/sessions.ts:160`).
-   - A code works once, for 24 hours.
-   - The join route uses the pairing lockout: 5 failures per 5 minutes per source (`server/sessions.ts:45-56`).
-3. `join` issues `sessions.issue({ label, scopes: ["client"], userId: "library:<inviteId>" })` (`server/sessions.ts:554`).
-4. Add `libraryReaderRefusal` to the `restricted` hook (`server/index.ts:12517`). A `library:` session may reach only
-   `GET /api/library` and `GET /api/library/<slug>/files`.
-5. Add both GET routes to `CLIENT_ALLOW` (`server/request-auth.ts`), so members read them too.
-6. Register `POST /api/library/join` before the auth gate, next to `/api/auth/pair` (`server/index.ts:12446`).
-7. Add the CLI verbs `openmausbot library invite [--label]`, `library readers` and `library remove <id>`.
-8. Add **Template library** to Settings → People for admins, with invites and readers. Follow DESIGN.md §9 and §11.
+### Phase 5: Folders
 
-**Done when** the tests prove three things:
-- A reader's token gets 403 on every other route: bots, threads, files, attachments, the event stream, `/api/share/*`
-  and settings.
-- `own: true` and **Make my home** survive any number of readers.
-- A used, expired or wrong code fails, and the lockout starts.
+A bot can read and write only folders of its home. People who can use the bot can download that folder. Bots from other homes cannot read it.
 
-### Phase 3: Add a template from another library to This computer
+### Phase 6: Settings files
 
-1. Add `electron/template-libraries-main.mjs`.
-   - It keeps sources in `~/.openmausbot/template-libraries.json` (mode 600). The guard reads this folder
-     (`desktopDataDir()`, `electron/main.mjs:332`). The name must not start with `fork`, so the guard allows these
-     hosts (`hostsInDataFiles`, `electron/fork-egress-policy.mjs:70-74`).
-   - It encrypts each token with Electron `safeStorage`.
-   - It checks a source's `environmentId` against `/.well-known/openmausbot/environment` on every call, and refuses a
-     mismatch.
-   - Saved servers come from `environments.json` (`handSaved`, `electron/own-home-main.mjs`). Requests use
-     `serverRequests` with the place's cookie.
-2. Add a bridge, `templateLibraries`, on This computer's page only. Keep it out of `REMOTE_SAFE`
-   (`electron/preload.cjs:96`). Main checks the sender again.
-   - `list()` gives `[{ sourceId, name, kind, templates }]`, without addresses or tokens.
-   - `files(sourceId, slug)`
-   - `join(link)`
-   - `remove(sourceId)`
-3. In `src/components/ImportDialog.tsx`, add one section per source: **From {name}'s templates**.
-   - Opening a template calls `files`, then the existing `POST /api/share/import?preview=1` with `{ files }`.
-   - **Add** posts the same `{ files }` (`src/lib/template-share.ts:53-65`).
-   - **Add a library…** takes an invite link.
-   - Follow DESIGN.md §11 and §12 for empty, loading and error states.
-4. The Import entry is hidden while `remoteClient` is active (`src/components/Sidebar.tsx:1183`). The new section
-   follows the same rule.
+Upload a settings file onto a model or a bot. The turn applies the model's file, then the bot's file, through the existing settings filter.
 
-**Done when**, on two isolated fixtures (the library server and This computer), an invited reader adds a template on
-This computer. The bot works there, its routines arrive paused, and its skills arrive switched off.
+### Phase 7: Updates on the server
 
-### Phase 4: Other targets and publishing from the desktop
+The desktop update sequence grows an install step for Ubuntu, macOS and Windows. Conflict fixing chooses the agent. The two notices and the five-minute restart run on the server. The network guard blocks. Routine routes stay. The Mac app updater stays the desktop install path.
 
-1. **Add to another place of yours.** In the preview step, a `Select` offers **This computer** and each saved server
-   where you are an admin. For a server, main posts `{ files }` to that server's `/api/share/import`, with preview first.
-2. **Publish from This computer to your server's library.** Your bots may stay on This computer. **Add to {server}'s
-   templates** then sends the template's files through main to a new admin route, `POST /api/library` `{ files }`.
-   The server reads the folder through `readShareFolder` before it saves it.
+## Invariants to add when the routes enforce them
 
-### Phase 5: Versions and updates (optional)
+These go in `docs/fork/INVARIANTS.md` once a phase is wired, each with a test.
 
-1. Each library entry gets `version` (it goes up on each replace) and the `sha256` of its folder.
-2. The target records which bots and groups came from which `environmentId`, `slug` and `version`, in
-   `fork-library-installs.json`.
-3. The Import section shows **Update available**. An update reuses the org library's rule: a part changes only when the
-   publisher changed it and you did not (`docs/org-library.md`, "Updates"). It never raises approval, switches a
-   routine on or adds a connection.
-
-## Security invariants
-
-Add these to `docs/fork/INVARIANTS.md` as §9 "The template library stays reader-safe". Put each one in a test.
-
-- A reader's session reaches the library's two read routes and nothing else, whatever scope it carries.
-- A reader is never a member. Readers never change `sharedMembership`, `oneOwner` or `own`.
-- An invite code is hashed at rest, single use and short-lived. The join route has a lockout.
-- A reader token stays in Electron main. No page, log or URL query holds it.
-- A target reads every template as untrusted, through `readShareFolder` and the package importer. Imported skills
-  arrive switched off and routines arrive paused.
-- No server fetches from another server for this feature.
-- A template never carries keys, chats, memory, models, approval levels or folders. This is the export's rule today
-  ([team-sharing.md](../team-sharing.md)).
-
-## Upstream files this touches
-
-Every edit is a one-line hook or a small addition, so merges stay cheap.
-
-| File | Change |
-|---|---|
-| `server/index.ts` | library wiring, `restricted` hook, join route before the gate, route registration |
-| `server/request-auth.ts` | two `CLIENT_ALLOW` entries |
-| `server/config.ts` | `features.templateLibrary` |
-| `src/components/TemplateCard.tsx` | `useTeamTemplatesOwner` reads `templateLibrary` |
-| `src/components/ImportDialog.tsx` | the new sections |
-| `electron/preload.cjs`, `electron/main.mjs` | the bridge and its IPC handlers |
-| `deploy/update.sh` | refuse on a fork install |
-
-Fork-owned files: `server/fork-library.ts`, `server/routes/fork-library.ts`, `electron/template-libraries-main.mjs`,
-`src/fork/TemplateLibrarySources.tsx`, `deploy/fork/`, `scripts/fork/server-image.sh`.
-
-## Open questions
-
-1. **Where to build the server image.** Recommendation: on the Mac, after the fork's checks, then ship it over SSH.
-   The UI build needs about 6 GB of memory (`Dockerfile:70`), which a small VPS may not have.
-2. **Can a reader see who added a template?** Recommendation: no. Show the name and date only.
-3. **Should a reader's access end on its own?** Recommendation: it renews on use and ends after 90 days without use.
+- A person who is not a server admin never sees another user's home or another group's home.
+- A group admin's session does not carry the server admin scope.
+- A bot never runs on a model from another user or another group.
+- A bot never reads a folder from another home.
+- A settings file cannot turn bypass mode on or replace the model's credential.
+- An invite code is hashed, single use, and bound to one email.
+- A failed update does not restart the server.
