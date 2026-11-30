@@ -534,6 +534,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // answers with a token (routes/github-sign-in.ts)
   { methods: ["GET"], path: /^\/api\/github\/sign-in$/ },
   { methods: ["POST"], path: /^\/api\/github\/sign-in\/(?:start|cancel|token|sign-out)$/ },
+  // Shared-server homes: handlers enforce owner / group-admin / server-admin themselves (server/routes/fork-homes.ts).
+  { methods: ["GET", "POST", "PUT", "DELETE"], path: /^\/api\/homes(?:\/|$)/ },
 ];
 
 export function requiredScope(method: string, path: string, features: { sharedComputers?: boolean } = {}): Scope {

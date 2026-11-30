@@ -30,6 +30,11 @@
 #        anyone else gets 4)
 #   130  interrupted (Ctrl-C) before the new version started: nothing was changed, and the server was started again
 set -uo pipefail
+# A fork install must not pull upstream's image.
+if [[ -f "${OMB_UPDATE_DIR:-.}/deploy/fork/docker-compose.fork.yml" || -f "${OMB_UPDATE_DIR:-.}/docker-compose.fork.yml" || -n "${OPENMAUSBOT_FORK:-}" ]]; then
+  echo "This server runs the fork. Update it with scripts/fork/server-image.sh." >&2
+  exit 4
+fi
 # SECURITY: the files this writes beside the Compose file (compose.yaml, Caddyfile) are what root starts; their modes never
 # come from the caller's umask. .env and the journal keep their own, tighter ones.
 umask 022

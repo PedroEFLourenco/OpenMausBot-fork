@@ -90,3 +90,17 @@ No bot runs at Full access, and no engine runs in its own bypass mode. `server/f
 
 Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
 make an update pass.
+
+## 9. Shared-server homes stay scoped
+
+When `fork-homes.json` has groups or non-server homes (`server/fork-homes.ts`, `server/fork-scopes.ts`):
+
+- A person who is not a server admin never sees another user's home or another group's home.
+- A group admin's session does not carry the server admin scope. Group invites and edits stay inside that group.
+- A bot never runs on a model from another user or another group. Server models are the shared exception.
+- A bot never reads a folder from another home. `botBox.lend` only adds folders of the same home.
+- A settings file cannot turn bypass mode on or replace the model's credential. Uploads go through
+  `settingsFromValue` / `botSettingsFor`, and the harness still forces `disableBypassPermissionsMode`.
+- An invite code is hashed at rest, single use, bound to one email, and uses the pairing lockout on wrong codes.
+- A failed server update does not restart the process. Only a successful fix and build schedule the five-minute
+  restart notice (`server/fork-server-update.ts`).

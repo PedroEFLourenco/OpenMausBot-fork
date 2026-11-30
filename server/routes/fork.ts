@@ -12,7 +12,11 @@ const HOST = /^[a-z0-9*][a-z0-9.*-]*[a-z0-9]$/;
 
 const settingsPatch = z.object({
   egress: z.object({ mode: z.enum(EGRESS_MODES as [EgressMode, ...EgressMode[]]).optional() }).strict().optional(),
-  updates: z.object({ nightly: z.boolean().optional(), fixConflicts: z.boolean().optional() }).strict().optional(),
+  updates: z.object({
+    nightly: z.boolean().optional(),
+    fixConflicts: z.boolean().optional(),
+    fixerCommand: z.string().max(300).nullable().optional(),
+  }).strict().optional(),
 }).strict();
 
 const hostChange = z.object({ host: z.string().max(253), allow: z.boolean() }).strict();
@@ -62,18 +66,39 @@ export function forkView(dataDir: string) {
   };
 }
 
+function isUpdatePath(path: string): boolean {
+  return path === "/api/fork/update" || path.startsWith("/api/fork/update/");
+}
+
+function isRoutineOrSharePath(path: string): boolean {
+  return path === "/api/fork/routines" || /^\/api\/fork\/bots\/[\w-]{1,128}\/routine$/.test(path)
+    || /^\/api\/fork\/share\/[a-f0-9]{16}\/files$/.test(path);
+}
+
+/** Guard and settings are available on a server; the Mac app updater stays desktop-only. Routines stay on both. */
+function forkPathAllowed(path: string, desktop: boolean): boolean {
+  if (desktop) return true;
+  if (isUpdatePath(path)) return false;
+  return path === "/api/fork" || path === "/api/fork/settings" || path === "/api/fork/hosts" || isRoutineOrSharePath(path);
+}
+
 export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
   const owner = deps.owner ?? ownerOrAdmin;
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/fork" && !path.startsWith("/api/fork/")) return PASS;
-    if (!deps.desktop) return json(res, 404, { error: "Only the desktop app has the fork's guard and updater." });
+    if (!forkPathAllowed(path, deps.desktop)) {
+      return json(res, 404, { error: deps.desktop ? "Unknown fork route." : "The Mac app updater runs only in the desktop app. Use /api/homes/update on a server." });
+    }
     if (!owner(auth)) return json(res, 403, { error: "Only the owner of this computer can see or change this." });
     if (path === "/api/fork" && method === "GET") return json(res, 200, forkView(deps.dataDir));
     if (path === "/api/fork/settings" && method === "PUT") {
       const parsed = settingsPatch.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Send egress.mode and/or updates.nightly / updates.fixConflicts." });
       updateForkSettings(parsed.data, deps.dataDir);
-      if (parsed.data.updates?.nightly !== undefined) await syncNightlyJob(deps.dataDir);
+      if (parsed.data.updates?.nightly !== undefined) {
+        if (!deps.desktop) return json(res, 400, { error: "Nightly desktop updates are only for the Mac app. Use the server update routes." });
+        await syncNightlyJob(deps.dataDir);
+      }
       return json(res, 200, forkView(deps.dataDir));
     }
     if (path === "/api/fork/hosts" && method === "POST") {
@@ -113,6 +138,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
     }
     const action = /^\/api\/fork\/update\/(prepare|install|rollback)$/.exec(path)?.[1] as "prepare" | "install" | "rollback" | undefined;
     if (action && method === "POST") {
+      if (!deps.desktop) return json(res, 404, { error: "The Mac app updater runs only in the desktop app." });
       const running = readUpdateStatus(deps.dataDir).state;
       if (running === "running" || running === "installing") return json(res, 409, { error: "An update is already running." });
       if (action === "install" && running !== "ready") return json(res, 409, { error: "No prepared update to install yet." });

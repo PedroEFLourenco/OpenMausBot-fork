@@ -43,7 +43,7 @@ export function defaultForkSettings() {
   return {
     version: 1,
     egress: { mode: "auto", blockFrom: null, allowed: [] },
-    updates: { nightly: true, fixConflicts: true, repo: null },
+    updates: { nightly: true, fixConflicts: true, fixerCommand: null, repo: null },
   };
 }
 
@@ -67,6 +67,8 @@ export function normalizeForkSettings(raw) {
     updates: {
       nightly: typeof updates.nightly === "boolean" ? updates.nightly : base.updates.nightly,
       fixConflicts: typeof updates.fixConflicts === "boolean" ? updates.fixConflicts : base.updates.fixConflicts,
+      /** When set, conflict fixing runs this command instead of `claude`. Null keeps Claude Code. */
+      fixerCommand: typeof updates.fixerCommand === "string" && updates.fixerCommand.trim() ? updates.fixerCommand.trim().slice(0, 300) : null,
       repo: typeof updates.repo === "string" && updates.repo.trim() ? updates.repo : null,
     },
   };

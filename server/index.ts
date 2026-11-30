@@ -589,7 +589,9 @@ import { createBotSkillsRoutes } from "./routes/bot-skills.ts"; import { createS
 import { createSkillShareRoutes } from "./routes/skill-share.ts";
 import { createTeamContextRoutes } from "./routes/team-context.ts";
 import { createAppSuggestions } from "./host/app-suggestions.ts"; import { createAppFindRoute, createAppSuggestionRoutes } from "./routes/app-suggestions.ts"; import { appPickAvailable } from "./decider/app-picks.ts"; import { createDeciderRoutes } from "./routes/decider.ts"; import { createCloudSendRoutes } from "./routes/cloud-send.ts"; import { claudeCodeSkillInputs } from "./setup-import.ts"; import { createCloudConnectionsHost } from "./cloud-connections-host.ts";
-import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { createForkRoutes } from "./routes/fork.ts"; import { WORK_ECONOMICALLY } from "./fork-prompts.ts"; import { createForkReader, HANDOFF_DEPTHS, routineChoices, setRoutineChoice, withHandoffDepth, withHandoffModel } from "./fork-handoffs.ts"; import { installServerEgressGuard } from "./fork-egress-guard.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
+import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { createForkRoutes } from "./routes/fork.ts"; import { WORK_ECONOMICALLY } from "./fork-prompts.ts"; import { createForkReader, HANDOFF_DEPTHS, routineChoices, setRoutineChoice, withHandoffDepth, withHandoffModel } from "./fork-handoffs.ts"; import { installServerEgressGuard } from "./fork-egress-guard.ts";
+import { createForkHomes } from "./fork-homes.ts"; import { withHomesVisibility } from "./fork-homes-visibility.ts"; import { createForkHomesRoutes, redeemHomesInvite } from "./routes/fork-homes.ts";
+import { createForkServerUpdate } from "./fork-server-update.ts"; import { createForkServerUpdateRoutes } from "./routes/fork-server-update.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createInternalMcpRoutes } from "./routes/internal-mcp.ts";
@@ -1129,8 +1131,29 @@ async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: s
   }
 }
 
-const { viewerFor, threadOwner, visibleTo, forgetVisibility, threadShown, subjectVisible, hiddenRoutineTarget, roomFeedsBot, readableByThreadAudience, settleRoomFloor } = createVisibilityHost({ store: () => store, routines: () => routines,
-  team: Boolean(CLOUD_TEAM), audiencesFor: (viewer) => { const audiences = teamHost.audiencesFor(viewer), person = audiences?.person; return audiences && person ? { ...audiences, routineHome: teamRoutines.home, ownTask: (task) => conversationShares.forViewer(personRooms.taskForPerson(task, person), person, teamHost.personName) } : audiences && { ...audiences, routineHome: teamRoutines.home }; }, threadsReferencing }); if (CLOUD_TEAM) hideOthersSyncFolders(() => store.bots, threadShown); const notificationListed = notificationListedFor(threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) && conversationShares.reaches(entry, auth.kind === "session" ? personKey(auth.session) : null) : undefined, CLOUD_TEAM ? (auth) => (auth.kind === "session" ? personKey(auth.session) : null) : undefined); const botAccess = createBotAccessHost({ visibleFor: (auth) => visibleTo(viewerFor(auth)), store: () => store, routines: () => routines, threadOwner, routineWriter: (id) => cloudRoutineAuthors?.writer(id) }), { levelOf } = botAccess; const accessRequests = createAccessRequests({ team: CLOUD_TEAM, store: () => store, people: () => teamOwners.people?.list() ?? [], profileName: (email) => teamHost.people.profile(personKey({ id: "", email })).name, inbox: () => teamMessages.inbox, visibleTo, levelOf, writeAccess: (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access), record: (row, by) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: by, email: by } }) });
+const forkHomes = createForkHomes(DATA_DIR); const forkServerUpdate = createForkServerUpdate(DATA_DIR);
+function homesSettingsFor(bot: { id: string; modelSelection: { instanceId: string; model: string } }): Record<string, unknown> | undefined {
+  if (!forkHomes.enabled()) return undefined;
+  const home = forkHomes.agentHome(bot.id);
+  const match = forkHomes.modelsFor(home).find((model) => model.instanceId === bot.modelSelection.instanceId && model.model === bot.modelSelection.model);
+  const settings = forkHomes.settingsForTurn(bot.id, match?.id ?? null);
+  return Object.keys(settings).length ? settings : undefined;
+}
+function homesModelRefusal(bot: { id: string; modelSelection: { instanceId: string; model: string } }): string | null {
+  if (!forkHomes.enabled()) return null;
+  const configured = forkHomes.listResources("model").find((model) => model.instanceId === bot.modelSelection.instanceId && model.model === bot.modelSelection.model);
+  if (!configured) return null;
+  return forkHomes.modelAllowed(bot.id, configured.id) ? null : "This bot cannot use a model from another home.";
+}
+const visibilityHost = createVisibilityHost({ store: () => store, routines: () => routines,
+  team: Boolean(CLOUD_TEAM), audiencesFor: (viewer) => { const audiences = teamHost.audiencesFor(viewer), person = audiences?.person; return audiences && person ? { ...audiences, routineHome: teamRoutines.home, ownTask: (task) => conversationShares.forViewer(personRooms.taskForPerson(task, person), person, teamHost.personName) } : audiences && { ...audiences, routineHome: teamRoutines.home }; }, threadsReferencing });
+const { viewerFor, threadOwner, forgetVisibility, threadShown, subjectVisible, hiddenRoutineTarget, roomFeedsBot, readableByThreadAudience, settleRoomFloor } = visibilityHost;
+const visibleTo = (viewer: Parameters<typeof visibilityHost.visibleTo>[0]) => {
+  const set = visibilityHost.visibleTo(viewer);
+  if (viewer.kind === "all" && viewer.email === undefined) return set;
+  const person = viewer.email ? forkHomes.personOf({ email: viewer.email, serverAdmin: viewer.kind === "all" }) : null;
+  return withHomesVisibility(set, forkHomes, person);
+}; if (CLOUD_TEAM) hideOthersSyncFolders(() => store.bots, threadShown); const notificationListed = notificationListedFor(threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) && conversationShares.reaches(entry, auth.kind === "session" ? personKey(auth.session) : null) : undefined, CLOUD_TEAM ? (auth) => (auth.kind === "session" ? personKey(auth.session) : null) : undefined); const botAccess = createBotAccessHost({ visibleFor: (auth) => visibleTo(viewerFor(auth)), store: () => store, routines: () => routines, threadOwner, routineWriter: (id) => cloudRoutineAuthors?.writer(id) }), { levelOf } = botAccess; const accessRequests = createAccessRequests({ team: CLOUD_TEAM, store: () => store, people: () => teamOwners.people?.list() ?? [], profileName: (email) => teamHost.people.profile(personKey({ id: "", email })).name, inbox: () => teamMessages.inbox, visibleTo, levelOf, writeAccess: (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access), record: (row, by) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: by, email: by } }) });
 
 function recentWorkFilter(threadId: string): { include?: (threadId: string) => boolean; privateThread?: (threadId: string) => boolean } {
   const include = CLOUD_TEAM ? (id: string) => teamHost.readableFrom(threadId)(id) && outsideLineage.mayReach(id, threadId) : CLOUD_HOME ? cloudOwnerOnlyThread : () => true; return { include: (id) => !botApiThread(id) && include(id), ...(CLOUD_TEAM ? { privateThread: (id: string) => teamHost.privateTo(id) !== null } : {}) };
@@ -7443,6 +7466,8 @@ async function beginTurn(
   workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns();
   const profile = store.bot(botId); assertBotHere(profile);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
+  const modelRefusal = homesModelRefusal(profile);
+  if (modelRefusal) throw Object.assign(new Error(modelRefusal), { status: 403 });
   const threadId = opts?.threadId ?? profile.threadId, paused = botHolds.text(botId, threadLanguage(threadId)) ?? starterCaps.pausedText(botId, threadLanguage(threadId), threadId, opts?.automationSource !== undefined || opts?.cardContinuation === true || opts?.continuesRun === true); if (paused) throw Object.assign(new Error(paused), { status: 409, code: botHolds.held(botId) ? BOT_HELD_CODE : BOT_PAUSED_CODE });
   const continuingRoutine = opts?.cardContinuation ? activeRoutineRunForThread(threadId) : null;
   if (continuingRoutine) {
@@ -7790,7 +7815,7 @@ async function beginTurn(
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while its tools were prepared"); const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       if (worksInWorkspace) {
         ensureWorkspace(bot.id, appLanguage());
-        if (bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); botBox.lend(bot.id, threadId, teamHost.layerDirs(bot.id, threadId)); teamFilesHost.beginTurn(bot.id, threadId);
+        if (bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); botBox.lend(bot.id, threadId, [...teamHost.layerDirs(bot.id, threadId), ...(!CLOUD_TEAM && forkHomes.enabled() ? forkHomes.homeFolders(bot.id, workspaceDir) : [])]); teamFilesHost.beginTurn(bot.id, threadId);
       }
       const privateWorkspace = worksInWorkspace ? ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance)) : undefined;
       const skillInstructions = renderSkillInstructions(selectedSkills, {
@@ -8327,6 +8352,7 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
+        ...(homesSettingsFor(bot) ? { homesSettings: homesSettingsFor(bot) } : {}),
       }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
@@ -9359,6 +9385,22 @@ const appTriggers = createAppTriggerHost({ store, webhooks, webhookBase: () => w
 tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits }); starterRoutineWake = createStarterRoutineWake({ awake: starterAwake, store, held: (botId) => botHolds.held(botId), routines: () => routines!.listRoutines(), triggers: () => [...webhooks.list(), ...appTriggers.manager.list()], busy: workInFlight({ conversations: (botId) => store.tasks(botId).map((task) => task.threadId), turnActive: (botId) => botHasActiveTurn(botId) || routines?.activeBotRunForBot(botId) != null, conversationBusy: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null, coordinator, checkBacks: (botId, threadId) => checkBacks.list(botId, threadId).length, waits: (botId) => botWaits.list(botId).length }) });
 ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
 ROUTES.push(createForkRoutes({ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: (id) => share.host.files(id), routines: { list: () => routineChoices(DATA_DIR), set: (botId, choice) => setRoutineChoice(DATA_DIR, botId, choice), offers: (botId, model, effort) => { const engine = store.bot(botId) ? registry.get(store.bot(botId)!.modelSelection.instanceId) : undefined; return !store.bot(botId) ? "no-bot" : Boolean(engine?.models?.options.some((option) => option.id === model) && (!effort || offeredEffortLevels(engine, model).includes(effort as never))); } } }));
+const forkHomesRouteDeps = {
+  homes: forkHomes,
+  person: (auth: RequestAuth) => auth.kind === "session" && auth.session.email ? forkHomes.personOf({ email: auth.session.email, serverAdmin: auth.scopes.includes("admin") && !CLOUD_TEAM }) : null,
+  serverAdmin: (auth: RequestAuth) => auth.scopes.includes("admin") && !CLOUD_TEAM && !HOSTED_WORKSPACE,
+  publicOrigin: () => publicUrl() || null,
+  ensureMember: (email: string) => {
+    const list = signInAllowList();
+    if (list.members.includes(email) || list.admins.includes(email)) return;
+    const next = { admins: list.admins, members: [...list.members, email] };
+    saveConfig({ signIn: next }); Object.assign(cfg, loadConfig()); sessions.membershipChanged();
+  },
+  issue: (input: { label: string; email: string }) => sessions.issue({ label: input.label, scopes: ["client"], email: input.email, userId: input.email }),
+};
+ROUTES.push(createForkHomesRoutes(forkHomesRouteDeps));
+ROUTES.push(createForkServerUpdateRoutes({ updates: forkServerUpdate, serverAdmin: forkHomesRouteDeps.serverAdmin, desktop: DESKTOP_MANAGED }));
+forkServerUpdate.onNotice((notice) => broadcast({ kind: "fork.update", notice }));
 ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots, storage: () => withCacheCounters(perf.storage(), cacheSweeper), serverId: ENVIRONMENT_ID, storageNow: perf.storageNow, storageMeasureInS: perf.storageMeasureInS, measureStorage: perf.measureStorage, launch: perf.noteLaunch })); ROUTES.push(createCachesRoutes(cacheSweeper)); ROUTES.push(createLimitResetRoutes({ clock: limitClock, routines: routines!, requests: routineRequests, engineName, threadEngine: (botId, threadId) => turnSelection(botId, threadId)?.instanceId,
   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }));
@@ -9992,7 +10034,7 @@ async function runClaimedGroupMemberTurn(
   const cwd = workspace && (cloudGuestOpened(threadId) || roomLinkLimited)
     ? ensureTaskWorkspaceWithSkills(bot.id, threadId, skillsHost.turnImports(bot, threadId, instance))
     : groupTurnCwd(workspace, () => store.pinGroupCwd(readyGroup.id, threadId));
-  assertRoomFolder(cwd); if (workspace && bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); if (workspace) { botBox.lend(bot.id, threadId, teamHost.layerDirs(bot.id, threadId)); teamFilesHost.beginTurn(bot.id, threadId); }
+  assertRoomFolder(cwd); if (workspace && bot.memoryEnabled !== false) beginMemoryTurn(teamHost.layer(bot.id, threadId), threadId); if (workspace) { botBox.lend(bot.id, threadId, [...teamHost.layerDirs(bot.id, threadId), ...(!CLOUD_TEAM && forkHomes.enabled() ? forkHomes.homeFolders(bot.id, workspaceDir) : [])]); teamFilesHost.beginTurn(bot.id, threadId); }
   {
     const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
     if (drift.drift !== Boolean(bot.soulDrift)) store.patchBot(bot.id, { soulDrift: drift.drift });
@@ -10194,6 +10236,7 @@ async function runClaimedGroupMemberTurn(
         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
         ...skillsHost.turnSettings(readyBot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         botSettingsFile: botSettingsFile(readyBot),
+        ...(homesSettingsFor(readyBot) ? { homesSettings: homesSettingsFor(readyBot) } : {}),
         ...(instance.instanceId === roomSelection.instanceId
           ? memberTurnSelection(roomSelection)
           : { model: instance.models.default }),
@@ -11976,6 +12019,14 @@ ROUTES.push(createBotCreateRoutes({
   routines: () => routines, movesIn: (auth) => Boolean(botMoves) && !teamMoveIn && Boolean(cloudSendOwner(auth)),
   storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, team: CLOUD_TEAM && teamOwners.people ? { name: CLOUD_TEAM.name, people: teamOwners.people } : null,
   personaliseSetupCard: (bot) => setupSuggestions.personalise(bot.id), chiefChanged: (changed) => chiefRooms.moved(changed),
+  memberHomes: (auth) => !CLOUD_TEAM && !HOSTED_WORKSPACE && auth.kind === "session" && Boolean(auth.session.email) && (forkHomes.enabled() || signInAllowList().members.length > 0),
+  botCreated: (bot, auth) => {
+    if (CLOUD_TEAM || HOSTED_WORKSPACE || auth.kind !== "session" || !auth.session.email) return;
+    const email = auth.session.email.trim().toLowerCase();
+    const home = auth.scopes.includes("admin") && !signInAllowList().members.length ? { kind: "server" as const } : { kind: "user" as const, userId: email };
+    forkHomes.homeAgent(bot.id, email, home, bot.name);
+    forgetVisibility();
+  },
 }), createTeamOwnerRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, presence: teamPresence.of, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), publicBot,
   profileOf: (email) => teamHost.people.profile(personKey({ id: "", email })) }));
 ROUTES.push(createBotSettingsRoutes({
@@ -12443,6 +12494,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (await emailSignInRoute({ cloudHome: Boolean(CLOUD_HOME), emailSignIn, sessions, cookieName: SESSION_COOKIE, target: (r) => signInMailTarget(publicUrl(), requestOrigin(r)),
       environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: true, sharedComputers: lendingEnabled() }) }, req, res, path, method)) return;
     if ((cloudSigned && await cloudSigned({ req, res, url, path, method })) || chatApps.serveFile(req, res, path, method) || localApps.serveFile(req, res, path, method) || await cliLogin.open(req, res, path, method)) return;
+    if (method === "POST" && path === "/api/homes/join") {
+      await redeemHomesInvite(forkHomesRouteDeps, { req, res, json, readBody });
+      return;
+    }
     if (method === "POST" && path === "/api/auth/pair") {
       // JSON only: a cross-site HTML form cannot send this content type without a preflight, so no unused code is planted as a session.
       if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {

@@ -116,9 +116,22 @@ function hasClaude() {
   return run("/bin/zsh", ["-lc", "command -v claude"], { capture: true, allowFail: true }).code === 0;
 }
 
-/** Headless Claude Code in the update worktree, with the fork's invariants as its brief. Edits only; no commits, no
- * network tools, no pushes. */
-function askClaude(cwd, task) {
+function fixerCommand() {
+  const command = readForkSettings(dataDir).updates.fixerCommand;
+  if (!command) return null;
+  const parts = command.trim().split(/\s+/).filter(Boolean);
+  return parts.length ? parts : null;
+}
+
+function hasFixer() {
+  const custom = fixerCommand();
+  if (custom) return run(process.platform === "win32" ? "where" : "/bin/sh", process.platform === "win32" ? [custom[0]] : ["-lc", `command -v ${JSON.stringify(custom[0])}`], { capture: true, allowFail: true }).code === 0;
+  return hasClaude();
+}
+
+/** Headless coding agent in the update worktree, with the fork's invariants as its brief. Edits only; no commits, no
+ * network tools, no pushes. Uses `updates.fixerCommand` when set, otherwise Claude Code. */
+function askFixer(cwd, task) {
   const prompt = [
     "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
     "rule in it. The fork's token-use change, its privacy removals, its network guard and its updater must survive;",
@@ -127,6 +140,12 @@ function askClaude(cwd, task) {
     "",
     task,
   ].join("\n");
+  const custom = fixerCommand();
+  if (custom) {
+    const code = run(custom[0], [...custom.slice(1), prompt], { cwd, allowFail: true, timeout: CLAUDE_TIMEOUT_MS }).code;
+    log(`Conflict fixer (${custom.join(" ")}) finished with exit ${code}`);
+    return code === 0;
+  }
   const allowed = [
     "Read", "Edit", "Write", "Grep", "Glob",
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
@@ -175,11 +194,11 @@ function mergeUpstream(fixConflicts) {
   if (!conflicts.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
   log(`conflicts in ${conflicts.length} files: ${conflicts.join(", ")}`);
   setStatus({ step: "conflicts", conflicts });
-  if (!fixConflicts || !hasClaude()) {
+  if (!fixConflicts || !hasFixer()) {
     git(paths.work, ["merge", "--abort"], { allowFail: true });
     throw new StepFailed("conflicts", "The update has conflicts. Turn on conflict fixing, or merge by hand.", { state: "conflict", conflicts });
   }
-  askClaude(paths.work, [
+  askFixer(paths.work, [
     "A `git merge upstream/main` stopped with conflicts in these files:",
     ...conflicts.map((file) => `- ${file}`),
     "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
@@ -226,12 +245,12 @@ function holdHosts(cwd, hosts, upstream) {
 
 /** Claude Code makes the desktop app work with the held hosts blocked, where it calls them at all. */
 function keepWorkingWithout(cwd, hosts, fixConflicts) {
-  if (!fixConflicts || !hasClaude()) {
+  if (!fixConflicts || !hasFixer()) {
     log("conflict fixing is off: the held hosts stay blocked with no code change");
     return false;
   }
   setStatus({ step: "held hosts" });
-  askClaude(cwd, [
+  askFixer(cwd, [
     `The official source now names these hosts, which the fork has not reviewed: ${hosts.join(", ")}.`,
     "They are recorded in electron/fork-held-hosts.json, and the fork's network guard refuses every request to them from",
     "the desktop app and its server, in every guard mode except off.",
@@ -272,8 +291,8 @@ function checkOrRepair(cwd, fixConflicts) {
   const failed = runChecks(cwd);
   if (!failed) return false;
   log(`check failed: ${failed.name}`);
-  if (!fixConflicts || !hasClaude()) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
-  askClaude(cwd, [
+  if (!fixConflicts || !hasFixer()) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
+  askFixer(cwd, [
     `After merging upstream, the "${failed.name}" check fails. Its output ends with:`,
     "```", failed.output, "```",
     "Fix the cause without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",

@@ -65,12 +65,10 @@ export function folderSettingsEnv(cwd: string, name: string, projectOnly = false
   return found;
 }
 
-/** What a turn takes from the bot's settings file: its hooks, plugins, permission rules and env. They ride in
- * OpenMausBot's own --settings file (Claude Code takes one), and Claude Code 2.1.312 drops a whole settings file when a
- * field it knows has the wrong type, so only these, each checked, come along. An env name the turn's process already
- * has keeps OpenMausBot's value. */
-export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
-  const parsed = file ? readBotSettings(file, cwd) : null;
+/** What a turn takes from a settings object: hooks, plugins, permission rules and env. Claude Code 2.1.312 drops a
+ * whole settings file when a field it knows has the wrong type, so only these, each checked, come along. An env name
+ * the turn's process already has keeps OpenMausBot's value. */
+export function settingsFromValue(parsed: unknown, processEnv: Record<string, string | undefined>): Settings {
   if (!isObject(parsed)) return {};
   const carried: Settings = {
     hooks: entriesOf(parsed.hooks, (matchers) => Array.isArray(matchers) ? nonEmpty(matchers.filter(isMatcher)) : undefined),
@@ -82,6 +80,12 @@ export function botSettingsFor(file: string | undefined, cwd: string, processEnv
     env: entriesOf(parsed.env, (value, name) => typeof value === "string" && !Object.hasOwn(processEnv, name) ? value : undefined),
   };
   return Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined));
+}
+
+/** What a turn takes from the bot's settings file: its hooks, plugins, permission rules and env. They ride in
+ * OpenMausBot's own --settings file (Claude Code takes one). */
+export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
+  return settingsFromValue(file ? readBotSettings(file, cwd) : null, processEnv);
 }
 
 /** Claude Code's rule for two settings sources, `own` the later: objects merge, lists join, a value replaces. */

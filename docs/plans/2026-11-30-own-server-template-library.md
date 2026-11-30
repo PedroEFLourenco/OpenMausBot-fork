@@ -110,35 +110,33 @@ The merge runs in a checkout of `fork/main`, not on the live server process. The
 
 Each phase ends with passing tests. Server behaviour is checked on an isolated fixture (`docs/verification/README.md`). New code lives in fork modules. Upstream files get a thin hook only.
 
-### Phase 1: The scope rules
+### Phase 1: The scope rules — done
 
-`server/fork-scopes.ts` decides who can see, use, edit, invite, publish and make private, which model a bot may use, which bots share a folder, and how a model's settings and a bot's settings combine.
+`server/fork-scopes.ts` + `server/fork-scopes.test.ts`.
 
-**Done when** `server/fork-scopes.test.ts` passes. Nothing in the running server calls it yet.
+### Phase 2: Homes on the running server — done
 
-### Phase 2: Homes on the running server
+`server/fork-homes.ts` persists groups and homes. `withHomesVisibility` wraps `VisibleSet`. Members create bots into their own home (`bots-create` hooks). Routes: `/api/homes`.
 
-Persist groups, membership and each resource's home. A member's new agent is homed on that member. Bot lists, threads, files and the event stream answer from `canSee`. A group admin is not given the server admin scope.
+### Phase 3: Invites and users — done
 
-### Phase 3: Invites and users
+`POST /api/homes/invites`, `POST /api/homes/users`, public `POST /api/homes/join` before the auth gate. Codes hashed, single use, email-bound, lockout-backed.
 
-Email-bound invites and admin-created users carry a grant. Joining applies it. A group admin invites into that group only. Codes are hashed, single use, and use the pairing lockout.
+### Phase 4: Templates and models — done
 
-### Phase 4: Templates and models
+Homes APIs for templates and models. `applyTemplate` creates a private agent. `homesModelRefusal` blocks a turn on a foreign model.
 
-Templates and models can be homed on a user, a group or the server. Applying a template creates a private agent. Starting a turn refuses a model `modelAllowed` rejects.
+### Phase 5: Folders — done
 
-### Phase 5: Folders
+`botBox.lend` adds same-home folders. `folderVisible` / `homeFolders` enforce the boundary.
 
-A bot can read and write only folders of its home. People who can use the bot can download that folder. Bots from other homes cannot read it.
+### Phase 6: Settings files — done
 
-### Phase 6: Settings files
+`PUT /api/homes/settings`. Turns pass `homesSettings` through `settingsFromValue` then the bot file.
 
-Upload a settings file onto a model or a bot. The turn applies the model's file, then the bot's file, through the existing settings filter.
+### Phase 7: Updates on the server — done
 
-### Phase 7: Updates on the server
-
-The desktop update sequence grows an install step for Ubuntu, macOS and Windows. Conflict fixing chooses the agent. The two notices and the five-minute restart run on the server. The network guard blocks. Routine routes stay. The Mac app updater stays the desktop install path.
+`server/fork-server-update.ts` + `/api/homes/update/*` for notices and the five-minute restart. `updates.fixerCommand` chooses the conflict fixer. `scripts/fork/server-image.sh` and `deploy/fork/docker-compose.fork.yml` ship the Linux server image. `deploy/update.sh` refuses fork installs. `/api/fork` on a server keeps the guard and routines; the Mac app updater stays desktop-only.
 
 ## Invariants to add when the routes enforce them
 
