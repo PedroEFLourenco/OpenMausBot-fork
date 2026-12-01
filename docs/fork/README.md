@@ -193,10 +193,111 @@ Settings > **Custom settings** > **Network guard** has four modes:
   to their own providers, or the bots' browser windows, which visit the sites you ask them to.
 - The log keeps host names only, never paths or content: `~/.openmausbot/fork-egress.jsonl`.
 
+## Run as a server
+
+A shared server is the same Node process this repo builds (`pnpm build:server` →
+`dist-server`). Prefer a **native** install on Ubuntu, macOS or Windows. Docker
+(`scripts/fork/server-image.sh`, `deploy/fork/docker-compose.fork.yml`) is
+optional for hosts that already run containers. The Mac `.app` updater above
+stays desktop-only.
+
+### Launch from this checkout
+
+Build once, then serve with a way in (LAN, public URL, domain, Tailscale, or
+tunnel). Details for each way in are in [self-hosting.md](../self-hosting.md).
+
+```bash
+pnpm install
+pnpm build:server
+# example: this network only (prints a pairing link)
+node dist-server/openmausbot.js serve --lan
+```
+
+Keep that process running. Ctrl-C stops the server, not the data under
+`~/.openmausbot` (or `OMB_DATA_DIR`).
+
+### Native install and update
+
+```bash
+pnpm fork:server-prepare   # build and stage
+pnpm fork:server-install   # install into ~/.openmausbot/server-install/current and restart if a service is known
+pnpm fork:server-status
+```
+
+Override the install root with `OMB_SERVER_DIR`. The last three installs stay
+under `versions/` for `node scripts/fork/server-install.mjs rollback [id]`.
+
+After install, run the staged server the same way (or your systemd / launchd
+unit):
+
+```bash
+~/.openmausbot/server-install/current/run serve --lan
+# Windows: run.cmd serve --lan
+```
+
+### Optional Docker
+
+```bash
+docker build -t openmausbot-fork:local .
+# or ship to a remote host: scripts/fork/server-image.sh user@host
+```
+
+Publish a port only when you intend clients to reach it (for example
+`18799:8799` with `OMB_LAN=1` and `OMB_PUBLIC_URL`). Never expose the loopback
+listener without a way in and pairing. Mint codes from inside the container:
+
+```bash
+docker compose exec omb openmausbot pair
+```
+
+## Connect a client to the server
+
+Every remote client (desktop app, browser, phone) must **pair**. The server
+prints one link and a one-time code when it starts with a way in, or when you
+run:
+
+```bash
+npx openmausbot pair
+# or, from this checkout after build:
+node dist-server/openmausbot.js pair
+```
+
+### Desktop app (OpenMausBot+)
+
+1. Open **＋ → Connect to another computer** (wording may say **Connect to a
+   server**).
+2. Paste the pairing **link**, or type the server address and the code in their
+   own fields.
+3. Confirm the server name and connect.
+
+The link looks like `http://192.168.1.20:8799/pair#code=XXXX-XXXX-XXXX` (LAN) or
+an `https://…/pair#code=…` URL behind your proxy / Tailscale / tunnel.
+
+### Browser
+
+1. Open the server’s `/pair` page (the same host as the pairing link), or open
+   the full link the server printed.
+2. Enter the pairing code (and the device label if asked).
+3. Click **Connect**.
+
+A tab on `http://127.0.0.1:…` that reaches a **Docker** or remote publish is
+still remote: the browser is not the container’s loopback, so it needs a code
+(mint with `openmausbot pair` or `docker compose exec … openmausbot pair`).
+
+### Email sign-in and groups
+
+If the server has a sign-in allow list (`OMB_SIGNIN_EMAILS` /
+`OMB_SIGNIN_MEMBER_EMAILS`, or Settings → People), use **Sign in with email**
+on the pair page when invited that way.
+
+On a shared server, Settings → **People** → **Groups and invites** manages
+groups and email-bound invites after you are signed in with an email.
+
 ## Files
 
 | Path | What it holds |
 |---|---|
 | `~/.openmausbot/fork.json` | The guard mode, approved hosts and update switches. |
 | `~/.openmausbot/fork-update/` | The update worktree, the staged build, the previous build, the log and the state. |
+| `~/.openmausbot/server-install/` | Native server builds: staged, current and earlier versions. |
 | `~/Library/LaunchAgents/com.openmausbot.fork-update.plist` | The nightly job, while it is on. |

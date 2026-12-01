@@ -94,11 +94,11 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
     if (path === "/api/fork/settings" && method === "PUT") {
       const parsed = settingsPatch.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Send egress.mode and/or updates.nightly / updates.fixConflicts." });
-      updateForkSettings(parsed.data, deps.dataDir);
-      if (parsed.data.updates?.nightly !== undefined) {
-        if (!deps.desktop) return json(res, 400, { error: "Nightly desktop updates are only for the Mac app. Use the server update routes." });
-        await syncNightlyJob(deps.dataDir);
+      if (parsed.data.updates?.nightly !== undefined && !deps.desktop) {
+        return json(res, 400, { error: "Nightly desktop updates are only for the Mac app. Use the server update routes." });
       }
+      updateForkSettings(parsed.data, deps.dataDir);
+      if (parsed.data.updates?.nightly !== undefined) await syncNightlyJob(deps.dataDir);
       return json(res, 200, forkView(deps.dataDir));
     }
     if (path === "/api/fork/hosts" && method === "POST") {

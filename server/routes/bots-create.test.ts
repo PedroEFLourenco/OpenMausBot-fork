@@ -1,13 +1,16 @@
 // Where a new bot works when nothing names a place: the route takes the place newBotComputer gives (This computer on the
 // desktop app), while a request, the New bot defaults, Approve for me, or a server without it keep their own.
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WireBot } from "../../shared/wire.ts";
 import { OwnedFile } from "../atomic.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
+import { createForkHomes, homeForCreatedBot } from "../fork-homes.ts";
 import { BOTS_FILE } from "../registry-store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { Store, type BotRecord } from "../store.ts";
@@ -20,12 +23,16 @@ beforeEach(() => {
   rmSync(DATA_DIR, { recursive: true, force: true });
 });
 
-function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"]; cfg?: Partial<AppConfig> } = {}) {
+const adminAuth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+
+function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"]; cfg?: Partial<AppConfig>; memberHomes?: BotCreateRouteDeps["memberHomes"]; botCreated?: BotCreateRouteDeps["botCreated"] } = {}) {
   const store = new Store(() => sonnet);
   const asked: ModelSelection[] = [];
   const deps = {
     store,
     cfg: { ...options.cfg } as AppConfig,
+    memberHomes: options.memberHomes,
+    botCreated: options.botCreated,
     presetStore: { resolve: () => null },
     orgInstallStatuses: () => new Map(),
     hostedWorkspace: false,
@@ -45,7 +52,7 @@ function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"
     ...(options.newBotComputer ? { newBotComputer: (selection: ModelSelection) => { asked.push(selection); return options.newBotComputer!(selection); } } : {}),
   } as unknown as BotCreateRouteDeps;
   const handler = createBotCreateRoutes(deps);
-  const create = async (body: Record<string, unknown>) => {
+  const post = async (body: Record<string, unknown>, auth: RequestAuth = adminAuth) => {
     const sent: Array<{ status: number; body: any }> = [];
     const out = await handler({
       req: { headers: {} } as unknown as IncomingMessage,
@@ -53,16 +60,20 @@ function fixture(options: { newBotComputer?: BotCreateRouteDeps["newBotComputer"
       url: new URL("http://localhost/api/bots"),
       path: "/api/bots",
       method: "POST",
-      auth: { kind: "loopback", scopes: ["admin"] } as RequestAuth,
+      auth,
       json: ((_res: ServerResponse, status: number, response: unknown) => { sent.push({ status, body: response }); }) as RouteContext["json"],
       readBody: (async () => body) as RouteContext["readBody"],
     });
+    return { out, sent };
+  };
+  const create = async (body: Record<string, unknown>) => {
+    const { out, sent } = await post(body);
     expect(out).not.toBe(PASS);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.status, JSON.stringify(sent[0]!.body)).toBe(201);
     return store.bot(sent[0]!.body.bot.id)!;
   };
-  return { create, asked, store };
+  return { create, post, asked, store };
 }
 
 describe("where a new bot works", () => {
@@ -87,6 +98,34 @@ describe("where a new bot works", () => {
     expect((await fx.create({ name: "Ada", useDefaults: false, settings: { approvalMode: "auto" } })).computer).toBeUndefined();
     expect((await fixture({ newBotComputer: () => undefined }).create({ name: "Bea" })).computer).toBeUndefined();
     expect((await fixture().create({ name: "Cy" })).computer).toBeUndefined();
+  });
+});
+
+describe("a homes member creating a bot", () => {
+  it("lands in that member's home when the route names only them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-member-create-"));
+    const homes = createForkHomes(dir);
+    const email = "ada@example.com";
+    const auth = { kind: "session", scopes: ["client"], session: { id: "s", email } } as unknown as RequestAuth;
+    const fx = fixture({
+      memberHomes: () => true,
+      botCreated: (bot, who) => {
+        if (who.kind !== "session" || !who.session.email) return;
+        const decided = homeForCreatedBot(bot.visibility, { userId: who.session.email, serverAdmin: who.scopes.includes("admin") });
+        if (!decided.ok) throw Object.assign(new Error(decided.reason), { status: 400 });
+        homes.homeAgent(bot.id, who.session.email.trim().toLowerCase(), decided.home, bot.name);
+      },
+    });
+    const { out, sent } = await fx.post({ name: "Ada" }, auth);
+    expect(out).not.toBe(PASS);
+    expect(sent[0]?.status, JSON.stringify(sent[0]?.body)).toBe(201);
+    const bot = fx.store.bot(sent[0]!.body.bot.id)!;
+    expect(bot.visibility).toEqual({ people: [email] });
+    expect(homes.agentHome(bot.id)).toEqual({ kind: "user", userId: email });
+    const wider = await fx.post({ name: "Listed", visibility: { people: [email, "bob@example.com"] } }, { ...auth, scopes: ["admin"] } as unknown as RequestAuth).catch((error: unknown) => error);
+    expect(wider).toMatchObject({ status: 400 });
+    expect(fx.store.bots.some((one) => one.name === "Listed")).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

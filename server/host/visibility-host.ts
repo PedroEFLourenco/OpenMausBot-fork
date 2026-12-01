@@ -5,7 +5,7 @@
 import { basename } from "node:path";
 
 import { baseBotId } from "../audience.ts";
-import { audienceEquals, audienceWithin, narrowestAudience, roomFeeds, routineRunVisible, routineVisible, SEES_EVERYTHING, VisibleSet, type PathSubject, type ThreadAudiences, type ThreadOwner, type Viewer } from "../bot-visibility.ts";
+import { audienceEquals, audienceWithin, narrowestAudience, roomFeeds, routineRunVisible, routineVisible, SEES_EVERYTHING, VisibleSet, type BotAdmit, type PathSubject, type ThreadAudiences, type ThreadOwner, type Viewer } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
@@ -18,6 +18,8 @@ export interface VisibilityHostDeps {
   team: boolean;
   audiencesFor(viewer: Viewer): ThreadAudiences | undefined;
   threadsReferencing(name: string): readonly string[];
+  /** Homes filter for this viewer. Null keeps the upstream set. Applied on every cache hit. */
+  admitBot?(viewer: Viewer): BotAdmit | null;
 }
 
 export function createVisibilityHost(deps: VisibilityHostDeps) {
@@ -50,6 +52,7 @@ export function createVisibilityHost(deps: VisibilityHostDeps) {
       if (visibleSets.size >= 1_000) visibleSets.clear();
       visibleSets.set(key, set);
     }
+    set.useAdmit(deps.admitBot?.(viewer) ?? null);
     return set;
   }
   /** Cached until the next bot, room or thread change (store.onChange). */

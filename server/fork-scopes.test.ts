@@ -57,8 +57,16 @@ describe("publishing and private copies", () => {
     const shared = publish(agent, ada, group("research"));
     expect(shared.ok && shared.resource.home).toEqual(group("research"));
     const moved = shared.ok ? publish(shared.resource, ada, group("sales")) : shared;
-    expect(moved.ok && moved.resource.home).toEqual(group("sales"));
-    expect(moved.ok && moved.resource.offers).toBeUndefined();
+    expect(moved).toEqual({ ok: false, reason: "Only a group admin can share into that group." });
+    const byAdmin = shared.ok ? publish(shared.resource, owner, group("sales")) : shared;
+    expect(byAdmin.ok && byAdmin.resource.home).toEqual(group("sales"));
+    expect(byAdmin.ok && byAdmin.resource.offers).toBeUndefined();
+    expect(publish(agent, ada, server)).toEqual({ ok: false, reason: "Only a server admin can share with the whole server." });
+    const toServer = publish(agent, owner, server);
+    expect(toServer.ok && toServer.resource.home).toEqual(server);
+    const beaModel = resource({ kind: "model", home: user("bea@example.com"), ownerId: "bea@example.com" });
+    expect(publish(beaModel, bea, group("research"))).toEqual({ ok: false, reason: "Only a group admin can share into that group." });
+    expect(publish(beaModel, bea, server)).toEqual({ ok: false, reason: "Only a server admin can share with the whole server." });
     const team = publish(resource({ kind: "agentTeam", home: user("ada@example.com") }), ada, group("research"));
     expect(team.ok && team.resource.home).toEqual(group("research"));
     expect(publish(agent, bea, server)).toEqual({ ok: false, reason: "Only the owner or an admin of this resource can share it." });
@@ -67,7 +75,8 @@ describe("publishing and private copies", () => {
   it("offers a template to several places and applies it as a private agent", () => {
     const template = resource({ kind: "template", home: user("ada@example.com") });
     const toResearch = publish(template, ada, group("research"));
-    const toServer = toResearch.ok ? publish(toResearch.resource, ada, server) : toResearch;
+    expect(publish(toResearch.ok ? toResearch.resource : template, ada, server)).toEqual({ ok: false, reason: "Only a server admin can share with the whole server." });
+    const toServer = toResearch.ok ? publish(toResearch.resource, owner, server) : toResearch;
     expect(toServer.ok && toServer.resource.home).toEqual(user("ada@example.com"));
     expect(toServer.ok && toServer.resource.offers).toEqual([group("research"), server]);
     expect(toServer.ok && canSee(bea, toServer.resource)).toBe(true);

@@ -1,9 +1,9 @@
 // HTTP surface for shared-server homes: groups, resources, invites, models, templates and settings files.
 import { z } from "zod";
 
-import type { ForkHomes } from "../fork-homes.ts";
-import type { Home, Person } from "../fork-scopes.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { mayClaimBot, type ForkHomes } from "../fork-homes.ts";
+import { canEdit, type Home, type Person } from "../fork-scopes.ts";
+import { requestSource, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const homeBody = z.discriminatedUnion("kind", [
@@ -28,8 +28,16 @@ export interface ForkHomesRouteDeps {
   publicOrigin(): string | null;
   /** Called after a redeem so the host can put the address on the sign-in list. */
   ensureMember?(email: string): void;
-  /** Issues a client session for the redeemed invite. */
+  /** Issues a client session for a redeemed invite whose email has never been seen. */
   issue?(input: { label: string; email: string }): { token: string };
+  /** True when this email already has a sign-in or a session, so redeem must not mint another. */
+  accountExists?(email: string): boolean;
+  /** Installs a template skill onto the new bot; arrives disabled for review. */
+  installSkill?(botId: string, source: string, files: ReadonlyArray<{ path: string; content: string }>):
+    | { name: string; enabled: boolean }
+    | { error: string };
+  /** The bot record, when one exists. A first home is only for a bot the caller created, or one a server admin assigns. */
+  bot?(id: string): { createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } } | null;
 }
 
 function actor(deps: ForkHomesRouteDeps, auth: RequestAuth): Person | null {
@@ -46,7 +54,8 @@ export async function redeemHomesInvite(
   const body = await ctx.readBody(ctx.req);
   const code = typeof body?.code === "string" ? body.code : "";
   const email = typeof body?.email === "string" ? body.email : "";
-  const source = String(ctx.req.headers["x-forwarded-for"] ?? ctx.req.socket.remoteAddress ?? "unknown").split(",")[0]!.trim();
+  const source = requestSource(ctx.req);
+  const known = deps.homes.knownEmail(email) || deps.accountExists?.(email) === true;
   const redeemed = deps.homes.redeemInvite(code, email, source || "unknown");
   if (!redeemed.ok) {
     if (redeemed.retryAfterMs) ctx.res.setHeader("retry-after", String(Math.ceil(redeemed.retryAfterMs / 1000)));
@@ -54,6 +63,10 @@ export async function redeemHomesInvite(
     return;
   }
   deps.ensureMember?.(redeemed.invite.email);
+  if (known) {
+    ctx.json(ctx.res, 200, { email: redeemed.invite.email, grant: redeemed.grant, existingAccount: true });
+    return;
+  }
   const issued = deps.issue?.({ label: redeemed.invite.label || "Invite", email: redeemed.invite.email });
   ctx.json(ctx.res, 200, {
     email: redeemed.invite.email,
@@ -66,6 +79,8 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/homes" && !path.startsWith("/api/homes/")) return PASS;
     if (method === "POST" && path === "/api/homes/join") return PASS;
+    // Update notices live on createForkServerUpdateRoutes; do not 404 them here.
+    if (path === "/api/homes/update" || path.startsWith("/api/homes/update/")) return PASS;
 
     const person = actor(deps, auth);
     if (!person) return json(res, 403, { error: "Sign in with an email to use homes." });
@@ -113,7 +128,9 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
       const body = z.object({ id: z.string().min(1).max(128), home: homeBody }).strict().safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send { id, home }." });
       const result = deps.homes.publish(body.data.id, body.data.home as Home, person);
-      return result.ok ? json(res, 200, { resource: result.resource }) : json(res, 403, { error: result.reason });
+      return result.ok
+        ? json(res, 200, { resource: result.resource, ...(result.settingsCleared ? { settingsCleared: true } : {}) })
+        : json(res, 403, { error: result.reason });
     }
 
     if (method === "POST" && path === "/api/homes/private") {
@@ -130,8 +147,23 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
       if (home.kind !== "user" || home.userId !== person.userId) {
         if (!person.serverAdmin) return json(res, 403, { error: "A new agent starts in your own home." });
       }
-      const agent = deps.homes.homeAgent(body.data.id, person.userId, home, body.data.name);
-      return json(res, 201, { agent });
+      const existing = deps.homes.resource(body.data.id);
+      if (existing) {
+        const as = deps.homes.resourceAs(body.data.id);
+        if (existing.kind !== "agent" || !as || !canEdit(person, as)) {
+          return json(res, 403, { error: existing.kind === "agent" ? "That bot already has a home." : "That id already belongs to another resource." });
+        }
+      } else {
+        const claim = mayClaimBot(deps.bot?.(body.data.id) ?? null, person);
+        if (!claim.ok) return json(res, 403, { error: claim.reason });
+      }
+      try {
+        const agent = deps.homes.homeAgent(body.data.id, person.userId, home, body.data.name);
+        return json(res, 201, { agent });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "The homes record can't be saved.";
+        return json(res, reason === "The homes record can't be saved." ? 500 : 403, { error: reason });
+      }
     }
 
     if (method === "POST" && path === "/api/homes/models") {
@@ -147,6 +179,13 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
       return result.ok ? json(res, 201, { model: result.resource }) : json(res, 403, { error: result.reason });
     }
 
+    if (method === "POST" && path === "/api/homes/instances") {
+      const body = z.object({ instanceId: z.string().min(1).max(128), home: homeBody }).strict().safeParse(await readBody(req));
+      if (!body.success) return json(res, 400, { error: "Send { instanceId, home }." });
+      const result = deps.homes.putInstance({ instanceId: body.data.instanceId, home: body.data.home as Home }, person);
+      return result.ok ? json(res, 200, { instance: result.resource }) : json(res, 403, { error: result.reason });
+    }
+
     if (method === "POST" && path === "/api/homes/templates") {
       const body = z.object({
         id: z.string().min(1).max(128).optional(),
@@ -154,8 +193,9 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
         slug: z.string().min(1).max(48),
         home: homeBody,
         offers: z.array(homeBody).max(50).optional(),
+        files: z.record(z.string(), z.string()).optional(),
       }).strict().safeParse(await readBody(req));
-      if (!body.success) return json(res, 400, { error: "Send { name, slug, home, offers? }." });
+      if (!body.success) return json(res, 400, { error: "Send { name, slug, home, offers?, files? }." });
       const result = deps.homes.putTemplate({
         ...body.data, home: body.data.home as Home, offers: body.data.offers as Home[] | undefined,
       }, person);
@@ -166,18 +206,34 @@ export function createForkHomesRoutes(deps: ForkHomesRouteDeps): RouteHandler {
       const body = z.object({ templateId: z.string().min(1).max(128), botId: z.string().min(1).max(128), name: z.string().max(120).optional() }).strict().safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send { templateId, botId, name? }." });
       const result = deps.homes.applyTemplate(body.data.templateId, body.data.botId, person, body.data.name);
-      return result.ok ? json(res, 201, { agent: result.agent, home: result.home }) : json(res, 403, { error: result.reason });
+      if (!result.ok) return json(res, 403, { error: result.reason });
+      const skills: Array<{ name: string; enabled: boolean }> = [];
+      const warnings: string[] = [];
+      for (const skill of result.skills) {
+        if (!deps.installSkill) break;
+        const installed = deps.installSkill(body.data.botId, skill.source, skill.files);
+        if ("error" in installed) warnings.push(`${skill.name}: ${installed.error}`);
+        else skills.push({ name: installed.name, enabled: installed.enabled });
+      }
+      return json(res, 201, {
+        agent: result.agent,
+        home: result.home,
+        skills,
+        ...(warnings.length ? { warnings } : {}),
+      });
     }
 
     if (method === "PUT" && path === "/api/homes/settings") {
       const body = z.object({ key: z.string().min(1).max(160), body: z.record(z.string(), z.unknown()) }).strict().safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send { key: \"model:<id>\" | \"bot:<id>\", body }." });
       const result = deps.homes.putSettingsFile(body.data.key, body.data.body, person);
-      return result.ok ? json(res, 200, { file: result.file }) : json(res, 403, { error: result.reason });
+      return result.ok ? json(res, 200, { file: result.file }) : json(res, result.status, { error: result.reason });
     }
 
     if (method === "GET" && path.startsWith("/api/homes/settings/")) {
       const key = decodeURIComponent(path.slice("/api/homes/settings/".length));
+      const access = deps.homes.settingsAccess(key, person);
+      if (!access.ok) return json(res, access.status, { error: access.reason });
       const file = deps.homes.settingsFile(key);
       return file ? json(res, 200, { key, body: file }) : json(res, 404, { error: "No settings file there." });
     }

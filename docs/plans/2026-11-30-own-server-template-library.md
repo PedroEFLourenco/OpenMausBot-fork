@@ -92,7 +92,7 @@ The server updates the way the desktop fork already updates (`scripts/fork-updat
 4. The checks pass before a build is offered. The last three builds stay for a rollback. A failed fix or a failed build does not restart the running server.
 5. Connected apps hear two notices on the event stream. When conflict fixing starts, a notice says so and nothing restarts. When the fix and the build have both succeeded, a notice says the server will restart in five minutes. When that window ends, open connections close and the new build replaces the running one.
 
-The desktop updater only installs a Mac app (`OpenMausBot+.app`, `launchd`, `/bin/zsh`). The server install step has to grow the same sequence for Ubuntu, macOS and Windows. Alpine is out of scope. On Ubuntu the server is the Node process this repo already builds. The container image is Debian and is not the only install path.
+The desktop updater only installs a Mac app (`OpenMausBot+.app`, `launchd`, `/bin/zsh`). The server updater installs a **native Node server** on Ubuntu, macOS and Windows (same `pnpm build:server` / `dist-server` bundle the host OS runs). Alpine is out of scope. Docker (`scripts/fork/server-image.sh`) is an optional shipping path for hosts that already run containers; it is not the install target and does not replace the native build.
 
 The fork settings API (`/api/fork`) currently answers 404 on a server for the whole tree, including routine models (`server/routes/fork.ts`). The updater's install step is server-side. Routine routes stay available, because the bots run on the server. The network guard on a server must block unknown hosts the way the desktop app does after its first week. Today a server only logs them, because only the desktop sets `blockFrom`.
 
@@ -128,7 +128,7 @@ Homes APIs for templates and models. `applyTemplate` creates a private agent. `h
 
 ### Phase 5: Folders — done
 
-`botBox.lend` adds same-home folders. `folderVisible` / `homeFolders` enforce the boundary.
+Folder isolation uses the bot-box mount list, not computer-lending. When the box is on, a turn only mounts folders the runner passes through `botBox.lend`. With homes on, that list is `homeFolders` (same-home workspaces only); other homes stay off the mount plan. `folderVisible` is the scope rule behind that list.
 
 ### Phase 6: Settings files — done
 
@@ -136,7 +136,7 @@ Homes APIs for templates and models. `applyTemplate` creates a private agent. `h
 
 ### Phase 7: Updates on the server — done
 
-`server/fork-server-update.ts` + `/api/homes/update/*` for notices and the five-minute restart. `updates.fixerCommand` chooses the conflict fixer. `scripts/fork/server-image.sh` and `deploy/fork/docker-compose.fork.yml` ship the Linux server image. `deploy/update.sh` refuses fork installs. `/api/fork` on a server keeps the guard and routines; the Mac app updater stays desktop-only.
+`server/fork-server-update.ts` + `/api/homes/update/*` for notices and the five-minute restart. `updates.fixerCommand` chooses the conflict fixer. `scripts/fork/server-install.mjs` builds and installs the native Node server on Ubuntu, macOS and Windows. `scripts/fork/server-image.sh` + `deploy/fork/docker-compose.fork.yml` remain an optional Docker path. `deploy/update.sh` refuses fork installs. `/api/fork` on a server keeps the guard and routines; the Mac app updater stays desktop-only.
 
 ## Invariants to add when the routes enforce them
 

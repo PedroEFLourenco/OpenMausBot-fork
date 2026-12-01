@@ -12,6 +12,7 @@ import { UsageSection } from "../../UsageSection";
 import { VaultSettings } from "../../VaultSettings";
 import { WorkspaceBackupSettings } from "../../WorkspaceBackupSettings";
 import { WorkspacesSection } from "../../WorkspacesSection";
+import { HomesSettings } from "@/fork/HomesSettings";
 import { AdvancedPagePart } from "../AdvancedSection";
 import { useSettingsShell } from "../settings-shell";
 import { MoveSection } from "./PlacePages";
@@ -54,6 +55,7 @@ export function PeoplePage() {
   const { ctx } = useSettingsShell();
   return <>
     {!ctx.desktop && !ctx.cloud && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}
+    {!ctx.desktop && !ctx.cloud && <HomesSettings />}
     {ctx.team && <SettingsGroup label={t("settings.section.botAccess")} block="bot-access"
       footnote={!ctx.desktop ? t("settings.people.activityIn") : undefined}><AccessOverview /></SettingsGroup>}
   </>;

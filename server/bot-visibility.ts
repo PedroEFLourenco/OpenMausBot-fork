@@ -184,8 +184,17 @@ export interface VisibilityGroup {
 
 export type ThreadOwner = { bot: string; group?: undefined } | { group: string; bot?: undefined };
 
+/** `defer` keeps the upstream rule. While an admit is set, `everything` is false so threads and rooms follow it. */
+export type BotAdmit = (id: string) => "show" | "hide" | "defer";
+
 export class VisibleSet {
-  readonly everything: boolean;
+  /** False while `useAdmit` is set, so a homes filter is not skipped by an open workspace. */
+  get everything(): boolean {
+    return this.open && this.admit === null;
+  }
+
+  private open: boolean;
+  private admit: BotAdmit | null = null;
   private readonly bots = new Map<string, VisibilityBot>();
   private readonly groups = new Map<string, VisibilityGroup>();
   private readonly viewer: Viewer;
@@ -204,12 +213,18 @@ export class VisibleSet {
     this.viewer = viewer;
     this.audiences = audiences ?? null;
     // On a Team Cloud nobody's view is everything, an admin's included: each conversation has its own audience.
-    this.everything = this.audiences === null && (viewer.kind === "all" ||
+    this.open = this.audiences === null && (viewer.kind === "all" ||
       (!bots.some((bot) => isRestricted(bot.visibility)) && !groups.some((group) => isRestricted(group.audienceFloor))));
     this.ownerOf = ownerOf ?? ((threadId) => this.indexedOwner(threadId));
-    if (this.everything) return;
     for (const bot of bots) this.bots.set(bot.id, bot);
     for (const group of groups) this.groups.set(group.id, group);
+  }
+
+  /** Replaces the admit. A change between set and unset drops memoized upstream answers. */
+  useAdmit(next: BotAdmit | null): void {
+    const had = this.admit !== null;
+    this.admit = next;
+    if (had !== (next !== null)) this.botMemo.clear();
   }
 
   /** A non-admin session, even one that can see every bot: what only an admin reads still stays off its copy. */
@@ -227,6 +242,9 @@ export class VisibleSet {
   }
 
   bot(id: string): boolean {
+    const decision = this.admit?.(id);
+    if (decision === "hide") return false;
+    if (decision === "show") return true;
     if (this.everything) return true;
     let seen = this.botMemo.get(id);
     if (seen === undefined) {

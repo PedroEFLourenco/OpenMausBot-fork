@@ -86,6 +86,8 @@ export interface BotPatchRouteDeps {
   levelOf(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
   /** A Team Cloud, where a bot's sharing follows its visibility. */
   team: boolean;
+  /** When homes are on, a people list is not an audience. */
+  homesOn?(): boolean;
   /** The bot's conversations the main-thread resolver may pick: a Team Cloud keeps only team-visible ones. */
   mainThreadTasks(botId: string): readonly TaskRecord[];
   /** A Team Cloud: marks a bot's shared conversation read or unread for this person alone; false for a private chat. */
@@ -620,6 +622,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (Object.hasOwn(body, "visibility")) {
         const parsed = parseVisibility(body.visibility);
         if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        if (deps.homesOn?.() && typeof parsed.visibility === "object") {
+          return json(res, 400, { error: "A people list isn't a home. Choose everyone or admins, then share the bot with a group." });
+        }
         patch.visibility = parsed.visibility;
         if (deps.team) patch.access = accessFromVisibility(parsed.visibility);
       }

@@ -287,9 +287,16 @@ describe("BoxRunner.lend", () => {
     expect(runner.wrap(request).plan.writable).not.toContain(layer);
     runner.lend("bot-a", "thread-1", [layer]);
     expect(runner.wrap(request).plan.writable).toContain(layer);
+    const shared = join(dataDir, "workspaces", "bot-b");
+    runner.lend("bot-a", "thread-1", [layer], [shared]);
+    expect(runner.lentTo("bot-a", "thread-1")).toEqual([layer]);
+    const lentPlan = runner.wrap(request).plan;
+    expect(lentPlan.writable).toContain(layer);
+    expect(lentPlan.writable).not.toContain(shared);
+    expect(lentPlan.mounts.some((mount) => mount.kind === "ro" && mount.source === shared)).toBe(true);
     // Another conversation of the same bot never gets it.
     expect(runner.wrap({ ...request, cwd: join(dataDir, "task-workspaces", "bot-a", "thread-2") }).plan.writable).not.toContain(layer);
-    runner.lend("bot-a", "thread-1", []);
+    runner.lend("bot-a", "thread-1", [], []);
     expect(runner.wrap(request).plan.writable).not.toContain(layer);
     expect(runner.lentTo("bot-a", "thread-1")).toEqual([]);
   });

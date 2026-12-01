@@ -98,7 +98,7 @@ When `fork-homes.json` has groups or non-server homes (`server/fork-homes.ts`, `
 - A person who is not a server admin never sees another user's home or another group's home.
 - A group admin's session does not carry the server admin scope. Group invites and edits stay inside that group.
 - A bot never runs on a model from another user or another group. Server models are the shared exception.
-- A bot never reads a folder from another home. `botBox.lend` only adds folders of the same home.
+- A bot never reads a folder from another home. When the bot box is on, `botBox.lend` is the mount list for that turn; with homes on it only adds same-home workspaces (`homeFolders`).
 - A settings file cannot turn bypass mode on or replace the model's credential. Uploads go through
   `settingsFromValue` / `botSettingsFor`, and the harness still forces `disableBypassPermissionsMode`.
 - An invite code is hashed at rest, single use, bound to one email, and uses the pairing lockout on wrong codes.

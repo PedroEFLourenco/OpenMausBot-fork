@@ -18,7 +18,7 @@ export type ServerUpdateState = {
   readonly notice: UpdateNotice | null;
   readonly fixer: ConflictFixer;
   readonly platform: "darwin" | "linux" | "win32";
-  /** Server installs are the Node process on Ubuntu, macOS and Windows. The Mac .app stays on the desktop updater. */
+  /** Native Node server on Ubuntu, macOS and Windows (`scripts/fork/server-install.mjs`). Not Docker. The Mac .app stays on the desktop updater. */
   readonly install: "node-server";
   readonly restartAt: number | null;
   readonly lastError: string | null;

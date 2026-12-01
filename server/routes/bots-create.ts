@@ -290,6 +290,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           createdRoutines.push({ id: created.id, enabled: routine.enabled !== false });
           if (ownersRoutines) cloudRoutineAuthors?.wrote(created.id, ownersRoutines);
         }
+        // Before routines are switched on, so a homes failure uses the cleanup below and leaves none running.
+        deps.botCreated?.(bot, auth);
       } catch (error) {
         for (const routine of createdRoutines) routines!.remove(routine.id);
         store.deleteBot(bot.id);
@@ -310,7 +312,6 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         catch { warnings.push(`Bot created; routine ${routine.id} could not be activated.`); }
       }
       deps.personaliseSetupCard?.(bot);
-      deps.botCreated?.(bot, auth);
       return json(res, 201, {
         ...(warnings.length ? { warnings } : {}), ...(deps.paused(bot.id) ? { paused: true } : {}),
         bot: {

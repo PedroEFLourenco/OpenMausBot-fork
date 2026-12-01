@@ -1,5 +1,5 @@
 # Override for a fork install: never pull upstream's image.
 services:
-  openmausbot:
+  omb:
     image: ${IMAGE:-openmausbot-fork:local}
     pull_policy: never

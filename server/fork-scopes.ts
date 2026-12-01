@@ -11,7 +11,7 @@ export type Home =
   | { readonly kind: "group"; readonly groupId: GroupId }
   | { readonly kind: "server" };
 
-export type ResourceKind = "agent" | "agentTeam" | "template" | "model";
+export type ResourceKind = "agent" | "agentTeam" | "template" | "model" | "instance";
 
 export type Resource = {
   readonly id: string;
@@ -84,8 +84,15 @@ function refuse(reason: string): Refused {
 
 /** Moves an agent, an agent team or a model to `target`. Adds `target` to a template's offers and leaves its home. */
 export function publish(resource: Resource, person: Person, target: Home): Allowed<{ resource: Resource }> | Refused {
+  if (resource.kind === "instance") return refuse("An engine instance's home is set by a server admin.");
   if (target.kind === "user") return refuse("Publish to a group or to the server. Making a resource private is a separate step.");
   if (!canEdit(person, resource)) return refuse("Only the owner or an admin of this resource can share it.");
+  if (target.kind === "group" && !canInvite(person, target.groupId)) {
+    return refuse("Only a group admin can share into that group.");
+  }
+  if (target.kind === "server" && !person.serverAdmin) {
+    return refuse("Only a server admin can share with the whole server.");
+  }
   if (resource.kind === "template") {
     if (sameHome(resource.home, target) || (resource.offers ?? []).some((home) => sameHome(home, target))) return { ok: true, resource };
     return { ok: true, resource: { ...resource, offers: [...(resource.offers ?? []), target] } };
@@ -96,6 +103,7 @@ export function publish(resource: Resource, person: Person, target: Home): Allow
 
 /** Puts the resource back on its owner's home and drops every offer. */
 export function makePrivate(resource: Resource, person: Person): Allowed<{ resource: Resource }> | Refused {
+  if (resource.kind === "instance") return refuse("An engine instance's home is set by a server admin.");
   if (!canEdit(person, resource)) return refuse("Only the owner or an admin of this resource can make it private.");
   return { ok: true, resource: { ...resource, home: { kind: "user", userId: resource.ownerId }, offers: undefined } };
 }

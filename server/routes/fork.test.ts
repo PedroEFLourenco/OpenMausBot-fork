@@ -40,13 +40,20 @@ async function call(path: string, method: string, body?: unknown, auth = owner, 
 }
 
 describe("fork routes", () => {
-  it("answer only on the desktop app, and only its owner", async () => {
+  it("answers the guard on a server, and keeps the Mac updater on the desktop", async () => {
     expect(await call("/api/other", "GET")).toBeNull();
-    expect((await call("/api/fork", "GET", undefined, owner, false))?.status).toBe(404);
+    expect((await call("/api/fork", "GET", undefined, owner, false))?.status).toBe(200);
+    expect((await call("/api/fork/update/install", "POST", undefined, owner, false))?.status).toBe(404);
     expect((await call("/api/fork", "GET", undefined, botShell))?.status).toBe(403);
     const view = await call("/api/fork", "GET");
     expect(view?.status).toBe(200);
     expect(view?.body).toMatchObject({ build: true, effectiveMode: "log", update: { state: "idle" } });
+  });
+
+  it("refuses a nightly switch on a server before it writes", async () => {
+    expect((await call("/api/fork/settings", "PUT", { egress: { mode: "block" } }, owner, false))?.status).toBe(200);
+    expect((await call("/api/fork/settings", "PUT", { egress: { mode: "log" }, updates: { nightly: true } }, owner, false))?.status).toBe(400);
+    expect(readForkSettings(dir).egress.mode).toBe("block");
   });
 
   it("change the guard mode and the update switches, never the source folder", async () => {
