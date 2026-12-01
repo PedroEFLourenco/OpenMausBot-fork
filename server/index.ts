@@ -590,7 +590,7 @@ import { createSkillShareRoutes } from "./routes/skill-share.ts";
 import { createTeamContextRoutes } from "./routes/team-context.ts";
 import { createAppSuggestions } from "./host/app-suggestions.ts"; import { createAppFindRoute, createAppSuggestionRoutes } from "./routes/app-suggestions.ts"; import { appPickAvailable } from "./decider/app-picks.ts"; import { createDeciderRoutes } from "./routes/decider.ts"; import { createCloudSendRoutes } from "./routes/cloud-send.ts"; import { claudeCodeSkillInputs } from "./setup-import.ts"; import { createCloudConnectionsHost } from "./cloud-connections-host.ts";
 import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { createForkRoutes } from "./routes/fork.ts"; import { WORK_ECONOMICALLY } from "./fork-prompts.ts"; import { createForkReader, HANDOFF_DEPTHS, routineChoices, setRoutineChoice, withHandoffDepth, withHandoffModel } from "./fork-handoffs.ts"; import { installServerEgressGuard } from "./fork-egress-guard.ts";
-import { createForkHomes, homeForCreatedBot } from "./fork-homes.ts"; import { homesAdmit } from "./fork-homes-visibility.ts"; import { createForkHomesRoutes, redeemHomesInvite } from "./routes/fork-homes.ts";
+import { createForkHomes } from "./fork-homes.ts"; import { homesAdmit } from "./fork-homes-visibility.ts"; import { homesRouteDeps, homesTurnRefusal, homesTurnSettings, recordCreatedHome } from "./fork-homes-wire.ts"; import { createForkHomesRoutes, redeemHomesInvite } from "./routes/fork-homes.ts";
 import { createForkServerUpdate } from "./fork-server-update.ts"; import { createForkServerUpdateRoutes } from "./routes/fork-server-update.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
@@ -1132,15 +1132,6 @@ async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: s
 }
 
 const forkHomes = createForkHomes(DATA_DIR); const forkServerUpdate = createForkServerUpdate(DATA_DIR);
-function homesSettingsFor(bot: { id: string; modelSelection: { instanceId: string; model: string } }): Record<string, unknown> | undefined {
-  if (!forkHomes.enabled()) return undefined;
-  const match = forkHomes.modelForSelection(bot.id, bot.modelSelection);
-  const settings = forkHomes.settingsForTurn(bot.id, match?.id ?? null);
-  return Object.keys(settings).length ? settings : undefined;
-}
-function homesModelRefusal(bot: { id: string; modelSelection: { instanceId: string; model: string } }): string | null {
-  return forkHomes.selectionRefusal(bot.id, bot.modelSelection);
-}
 const visibilityHost = createVisibilityHost({ store: () => store, routines: () => routines,
   team: Boolean(CLOUD_TEAM), audiencesFor: (viewer) => { const audiences = teamHost.audiencesFor(viewer), person = audiences?.person; return audiences && person ? { ...audiences, routineHome: teamRoutines.home, ownTask: (task) => conversationShares.forViewer(personRooms.taskForPerson(task, person), person, teamHost.personName) } : audiences && { ...audiences, routineHome: teamRoutines.home }; }, threadsReferencing,
   admitBot: (viewer) => homesAdmit(forkHomes, viewer, { cloudTeam: Boolean(CLOUD_TEAM), hosted: HOSTED_WORKSPACE }) });
@@ -7476,7 +7467,7 @@ async function beginTurn(
   limitFailovers.restore(botId, threadId);
   const bot = withHandoffModel(store.projectBotForTask(botId, threadId), opts?.coordination?.id, DATA_DIR, (instanceId, model, effort) => { const engine = registry.get(instanceId); return Boolean(engine?.models?.options.some((option) => option.id === model) && (!effort || offeredEffortLevels(engine, model).includes(effort as never))); });
   if (!bot) throw Object.assign(new Error("no such task"), { status: 404 });
-  const modelRefusal = homesModelRefusal(bot);
+  const modelRefusal = homesTurnRefusal(forkHomes, bot);
   if (modelRefusal) throw Object.assign(new Error(modelRefusal), { status: 403 });
   if (bot.approvalGrant) {
     throw Object.assign(new Error("this bot's approval level is still being confirmed — try again"), { status: 409, code: "settling" });
@@ -8344,7 +8335,7 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-        ...(homesSettingsFor(bot) ? { homesSettings: homesSettingsFor(bot) } : {}),
+        ...(homesTurnSettings(forkHomes, bot) ? { homesSettings: homesTurnSettings(forkHomes, bot) } : {}),
       }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
@@ -9377,29 +9368,12 @@ const appTriggers = createAppTriggerHost({ store, webhooks, webhookBase: () => w
 tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits }); starterRoutineWake = createStarterRoutineWake({ awake: starterAwake, store, held: (botId) => botHolds.held(botId), routines: () => routines!.listRoutines(), triggers: () => [...webhooks.list(), ...appTriggers.manager.list()], busy: workInFlight({ conversations: (botId) => store.tasks(botId).map((task) => task.threadId), turnActive: (botId) => botHasActiveTurn(botId) || routines?.activeBotRunForBot(botId) != null, conversationBusy: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null, coordinator, checkBacks: (botId, threadId) => checkBacks.list(botId, threadId).length, waits: (botId) => botWaits.list(botId).length }) });
 ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
 ROUTES.push(createForkRoutes({ dataDir: DATA_DIR, desktop: DESKTOP_MANAGED, shareFiles: (id) => share.host.files(id), routines: { list: () => routineChoices(DATA_DIR), set: (botId, choice) => setRoutineChoice(DATA_DIR, botId, choice), offers: (botId, model, effort) => { const engine = store.bot(botId) ? registry.get(store.bot(botId)!.modelSelection.instanceId) : undefined; return !store.bot(botId) ? "no-bot" : Boolean(engine?.models?.options.some((option) => option.id === model) && (!effort || offeredEffortLevels(engine, model).includes(effort as never))); } } }));
-const forkHomesRouteDeps = {
-  homes: forkHomes,
-  person: (auth: RequestAuth) => auth.kind === "session" && auth.session.email ? forkHomes.personOf({ email: auth.session.email }) : null,
-  serverAdmin: (auth: RequestAuth) => auth.scopes.includes("admin") && !CLOUD_TEAM && !HOSTED_WORKSPACE,
-  accountExists: (email: string) => {
-    const address = email.trim().toLowerCase();
-    if (!address) return true;
-    const list = signInAllowList();
-    const listed = (value: string) => value.trim().toLowerCase() === address;
-    if (list.admins.some(listed) || list.members.some(listed)) return true;
-    return sessions.list().some((session) => session.email?.trim().toLowerCase() === address);
-  },
+const forkHomesRouteDeps = homesRouteDeps({
+  homes: forkHomes, cloudTeam: Boolean(CLOUD_TEAM), hosted: HOSTED_WORKSPACE, signInAllowList, sessions,
   publicOrigin: () => publicUrl() || null,
-  ensureMember: (email: string) => {
-    const list = signInAllowList();
-    if (list.members.includes(email) || list.admins.includes(email)) return;
-    const next = { admins: list.admins, members: [...list.members, email] };
-    saveConfig({ signIn: next }); Object.assign(cfg, loadConfig()); sessions.membershipChanged();
-  },
-  issue: (input: { label: string; email: string }) => sessions.issue({ label: input.label, scopes: ["client"], email: input.email, userId: input.email }),
-  installSkill,
-  bot: (id: string) => store.bot(id) ?? null,
-};
+  saveSignIn: (next) => { saveConfig({ signIn: next }); Object.assign(cfg, loadConfig()); },
+  installSkill, bot: (id) => store.bot(id) ?? null,
+});
 ROUTES.push(createForkHomesRoutes(forkHomesRouteDeps));
 ROUTES.push(createForkServerUpdateRoutes({ updates: forkServerUpdate, serverAdmin: forkHomesRouteDeps.serverAdmin, desktop: DESKTOP_MANAGED }));
 forkServerUpdate.onNotice((notice) => broadcast({ kind: "fork.update", notice }));
@@ -9569,7 +9543,7 @@ async function runClaimedGroupMemberTurn(
   const preparedComposio = bot.composio;
   const ownInstance = registry.get(bot.modelSelection.instanceId), roomTakeover = roomLimits.atStart(bot, preparedApprovalMode);
   const turnSelection: ModelSelection = roomTakeover?.to ?? preparedSelection, instance = registry.get(turnSelection.instanceId);
-  const homesRefusal = homesModelRefusal({ id: bot.id, modelSelection: turnSelection });
+  const homesRefusal = homesTurnRefusal(forkHomes, { id: bot.id, modelSelection: turnSelection });
   const userName = userNameFor(threadId);
   if (providerInstancesChanging.has(bot.modelSelection.instanceId) || providerInstancesChanging.has(turnSelection.instanceId)) {
     onDispatchError?.(`${bot.name}'s provider account is being updated — try again shortly`);
@@ -10239,7 +10213,7 @@ async function runClaimedGroupMemberTurn(
         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
         ...skillsHost.turnSettings(readyBot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         botSettingsFile: botSettingsFile(readyBot),
-        ...(homesSettingsFor({ id: readyBot.id, modelSelection: roomSelection }) ? { homesSettings: homesSettingsFor({ id: readyBot.id, modelSelection: roomSelection }) } : {}),
+        ...(homesTurnSettings(forkHomes, { id: readyBot.id, modelSelection: roomSelection }) ? { homesSettings: homesTurnSettings(forkHomes, { id: readyBot.id, modelSelection: roomSelection }) } : {}),
         ...(instance.instanceId === roomSelection.instanceId
           ? memberTurnSelection(roomSelection)
           : { model: instance.models.default }),
@@ -11828,9 +11802,7 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
   providerAuthSessions.clearInstance(instanceId);
   bus.detach(instanceId);
   if (Object.hasOwn(instances, instanceId)) {
-    if (!CLOUD_TEAM && !HOSTED_WORKSPACE) {
-      try { forkHomes.ensureServerInstance(instanceId); } catch { /* saving a provider must not depend on the homes file */ }
-    }
+    if (!CLOUD_TEAM && !HOSTED_WORKSPACE) { try { forkHomes.ensureServerInstance(instanceId); } catch { /* saving a provider must not depend on the homes file */ } }
     await registry.load({ [instanceId]: instanceConfigs(cfg)[instanceId] });
     const live = registry.get(instanceId);
     if (live) bus.attach([live]);
@@ -12026,14 +11998,7 @@ ROUTES.push(createBotCreateRoutes({
   storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, team: CLOUD_TEAM && teamOwners.people ? { name: CLOUD_TEAM.name, people: teamOwners.people } : null,
   personaliseSetupCard: (bot) => setupSuggestions.personalise(bot.id), chiefChanged: (changed) => chiefRooms.moved(changed),
   memberHomes: (auth) => !CLOUD_TEAM && !HOSTED_WORKSPACE && auth.kind === "session" && Boolean(auth.session.email) && (forkHomes.enabled() || signInAllowList().members.length > 0),
-  botCreated: (bot, auth) => {
-    if (CLOUD_TEAM || HOSTED_WORKSPACE || auth.kind !== "session" || !auth.session.email) return;
-    const email = auth.session.email.trim().toLowerCase();
-    const decided = homeForCreatedBot(bot.visibility, { userId: email, serverAdmin: auth.scopes.includes("admin") });
-    if (!decided.ok) throw Object.assign(new Error(decided.reason), { status: 400 });
-    forkHomes.homeAgent(bot.id, email, decided.home, bot.name);
-    forgetVisibility();
-  },
+  botCreated: (bot, auth) => { recordCreatedHome(forkHomes, bot, auth, { cloudTeam: Boolean(CLOUD_TEAM), hosted: HOSTED_WORKSPACE }); forgetVisibility(); },
 }), createTeamOwnerRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, presence: teamPresence.of, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }), sees: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId), publicBot,
   profileOf: (email) => teamHost.people.profile(personKey({ id: "", email })) }));
 ROUTES.push(createBotSettingsRoutes({
