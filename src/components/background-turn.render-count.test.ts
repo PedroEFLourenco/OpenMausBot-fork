@@ -124,6 +124,8 @@ beforeAll(async () => {
   await settle();
   flushSync(() => dispatch({ type: "select", id: "b0" }));
   await settle();
+  const { preloadSettingsPages } = await import("./settings/pages/SettingsPageBody");
+  await preloadSettingsPages();
 });
 afterAll(() => {
   flushSync(() => root.unmount());

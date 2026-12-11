@@ -10,7 +10,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => viewer.reactor }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => viewer.reactor, useSpeakerViewer: () => (viewer.reactor !== "user" ? viewer.reactor : null) }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
@@ -88,4 +88,15 @@ it.each([[false, "[data-chathead-privacy='shared']"], [true, "[data-chathead-sha
   draw(luna([], { onlyPeopleAdded: true }));
   expect(said()).toBe(t("team.sharedHeaderPeople"));
   setAdvancedMode(false);
+});
+
+it("labels a tagged teammate's answer with its name, and leaves the chat's own bot unlabelled", () => {
+  draw(luna([
+    { id: "u1", role: "user", kind: "text", at: 1, text: "@Chief how much did we spend today?" },
+    { id: "c1", role: "bot", kind: "text", at: 2, text: "$4.20 today.", from: { botId: "chief", name: "Chief", color: "red" }, roomRequest: { id: "h1", phase: "result" } },
+    { id: "l1", role: "bot", kind: "text", at: 3, text: "Anything else?" },
+  ]));
+  const block = (id: string) => container.querySelector(`[data-mid="${id}"]`)!.textContent;
+  expect(block("c1")).toContain("Chief");
+  expect(block("l1")).not.toContain("Luna");
 });

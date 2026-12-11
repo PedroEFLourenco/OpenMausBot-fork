@@ -24,7 +24,8 @@ import { makeFakeDriver } from "./testing/fake-driver.ts";
 
 const FAKE_CLAUDE = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
 const DRIVER_KINDS = [undefined, "claudeAgent", "codex", "grokAgent", "qwenAgent", "geminiAgent", "cursorAgent", "antigravityAgent",
-  "devinAgent", "kiroAgent", "droidAgent", "hermesAgent", "kimiAgent", "piAgent", "museAgent", "openaiCompat"];
+  "devinAgent", "kiroAgent", "droidAgent", "hermesAgent", "kimiAgent", "piAgent", "museAgent", "openaiCompat",
+  "grokBuild", "qoderAgent", "minimaxCodeAgent"];
 
 describe("the approval level", () => {
   afterEach(() => setDefaultApprovalMode(DEFAULT_APPROVAL_MODE));

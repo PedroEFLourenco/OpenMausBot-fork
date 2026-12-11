@@ -4,7 +4,8 @@ import type { ConfigStatus } from "@/state/store";
 import { cacheDesktopCapabilities, initialDesktopCapabilities } from "./desktop";
 import { createEndpointer, fishSpeech } from "./fish-speech";
 import { t } from "./i18n";
-import { CALL_ENDPOINT_MS, callSpeechEndNote, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge } from "./speech";
+import { CALL_PAUSE_MS_DEFAULT } from "../../shared/live-call";
+import { callSpeechEndFix, callSpeechEndNote, listenKeyId, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge } from "./speech";
 
 const withDictation = (dictation: DesktopCapabilities["dictation"]): DesktopCapabilities =>
   ({ ...initialDesktopCapabilities(), dictation });
@@ -154,7 +155,7 @@ describe("hearing through ElevenLabs Scribe by choice", () => {
   });
 });
 
-describe("CALL_ENDPOINT_MS", () => {
+describe("the default call pause", () => {
   const FRAME = 64;
   const run = (endpoint: number, quietMs: number) => {
     const heard = createEndpointer(endpoint, FRAME);
@@ -165,13 +166,13 @@ describe("CALL_ENDPOINT_MS", () => {
   };
 
   it("keeps listening through a short thinking pause in a call", () => {
-    expect(CALL_ENDPOINT_MS).toBeGreaterThanOrEqual(1_500);
-    expect(run(CALL_ENDPOINT_MS, 1_200)).toBe("speaking");
+    expect(CALL_PAUSE_MS_DEFAULT).toBeGreaterThanOrEqual(1_500);
+    expect(run(CALL_PAUSE_MS_DEFAULT, 1_200)).toBe("speaking");
   });
 
   it("still ends the turn once the person has stopped speaking", () => {
-    expect(CALL_ENDPOINT_MS).toBeLessThanOrEqual(2_500);
-    expect(run(CALL_ENDPOINT_MS, CALL_ENDPOINT_MS + FRAME)).toBe("done");
+    expect(CALL_PAUSE_MS_DEFAULT).toBeLessThanOrEqual(2_500);
+    expect(run(CALL_PAUSE_MS_DEFAULT, CALL_PAUSE_MS_DEFAULT + FRAME)).toBe("done");
   });
 });
 
@@ -181,6 +182,15 @@ describe("call speech-end note", () => {
     expect(note).toContain("Fish Audio");
     expect(note).not.toContain("Windows key + H");
     expect(note).not.toBe(t("composer.dictation.failed"));
+  });
+
+  it("points a Windows computer with no recognizer a call can use to the Fish Audio key's row, not to the microphone", () => {
+    expect(callSpeechEndNote("speech-unavailable")).toBe("call.turns.recognizerMissing");
+    expect(t("call.turns.recognizerMissing")).toContain("Settings → AI → Other services");
+    for (const reason of ["speech-language-missing", "speech-unavailable"]) expect(callSpeechEndFix(reason), reason).toBe("fishAudio");
+    for (const reason of ["helper-start-failed", "helper-exited", "speech-not-authorized", undefined]) expect(callSpeechEndFix(reason), reason).toBeNull();
+    expect(listenKeyId("fish")).toBe("fishAudio");
+    expect(listenKeyId("deepseek")).toBe("deepseek");
   });
 
   it("keeps the other helper reasons' notes", () => {

@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { AppSettingsSection } from "@/state/store";
 
@@ -32,11 +32,13 @@ vi.mock("@/state/store", async (original) => {
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: fx.setAdvancedMode }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("../DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }) }));
+beforeAll(async () => { const { preloadSettingsPages } = await import("./pages/SettingsPageBody"); await preloadSettingsPages(); });
 vi.mock("../EnginesSettings", () => ({ EnginesSettings: marker("engines") }));
 vi.mock("../keys/KeysPage", () => ({ KeysPage: marker("keys") }));
 vi.mock("../AutomaticRecoverySettings", () => ({ AutomaticRecoverySettings: marker("backup-model") }));
 vi.mock("../DecisionModelSettings", () => ({ DecisionModelSettings: marker("routing") }));
 vi.mock("../ImageGenerationSettings", () => ({ ImageGenerationSettings: marker("images") }));
+vi.mock("../VideoGenerationSettings", () => ({ VideoGenerationSettings: marker("videos") }));
 vi.mock("../CustomDomainSettings", () => ({ CustomDomainSettings: () => null }));
 vi.mock("../WindowPlaceTitle", () => ({ useWindowPlace: () => null, windowPlaceName: () => "This computer" }));
 
@@ -101,7 +103,7 @@ describe("an Advanced setting found from Simple", () => {
 
   it("opens a row on a page only Advanced lists with just its section, marked, and clearing the search goes back to Overview", async () => {
     flushSync(() => root.render(createElement(SettingsModal)));
-    search("shift+enter");
+    search("keyboard");
     flushSync(() => hit("send-key").click());
     expect(fx.section).toBe("general");
     await vi.waitFor(() => expect(document.querySelector('[data-settings-peek="typing"]')?.textContent).toContain("Advanced setting"));
@@ -114,6 +116,17 @@ describe("an Advanced setting found from Simple", () => {
     search("");
     expect(fx.section).toBe("overview");
     expect(document.querySelector("[data-settings-peek]")).toBeNull();
+  });
+
+  it("finds usage data on Privacy, a page Simple lists too, with no Advanced mark", async () => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("analytics");
+    flushSync(() => hit("analytics").click());
+    expect(fx.section).toBe("privacy");
+    await vi.waitFor(() => expect(body().querySelector('[data-settings-block="privacy"]')).not.toBeNull());
+    expect(body().textContent).toContain("Share usage data and fetch website icons");
+    expect(document.querySelector("[data-settings-peek]")).toBeNull();
+    expect(fx.setAdvancedMode).not.toHaveBeenCalled();
   });
 
   it("opens a page only Advanced lists whole, at its Simple level, with the mark beside its title", async () => {

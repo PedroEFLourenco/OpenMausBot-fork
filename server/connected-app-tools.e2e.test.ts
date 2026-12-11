@@ -207,3 +207,42 @@ it("a bot's Google Drive upload of a file in its working folder reaches Composio
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 120_000);
+
+it("a bot in a room receives the composio connected apps instructions and connector scopes", async () => {
+  const project = await startFakeComposioProject(COMPOSIO_KEY);
+  const scratch = mkdtempSync(join(tmpdir(), "omb-app-tools-"));
+  const gate = join(scratch, "finish");
+  const fixture = await launchVerificationServer({
+    ...process.env, ...composioEnv(project),
+    FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate,
+  });
+  const api = apiOn(fixture.info.url);
+  try {
+    await connectApps(api, project, ["gmail"]);
+    const bot = (await api("POST", "/api/bots", { name: "RoomBot" }, 201)).bot;
+    await api("PATCH", `/api/bots/${bot.id}`, { composio: true, connectorTools: { gmail: { tools: "*" } }, connectorScopes: { apps: { gmail: "read" } } });
+    const channel = (await api("POST", "/api/groups", {
+      name: "App room",
+      memberIds: [bot.id],
+      setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
+    }, 201)).group;
+
+    await api("POST", `/api/groups/${channel.id}/messages`, { text: "@RoomBot check inbox" }, 202);
+    let dump: any;
+    await expect.poll(() => {
+      try { dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")); } catch { return false; }
+      return Boolean(dump.systemPrompt);
+    }, { timeout: 20_000 }).toBe(true);
+
+    const system = String(dump.systemPrompt ?? "");
+    expect(system).toContain("gmail.search_emails");
+    expect(system).toContain("This bot may use only these connected apps: gmail (read only)");
+    expect(system).toContain("COMPOSIO_SEARCH_TOOLS");
+    writeFileSync(gate, "");
+  } finally {
+    await fixture.close();
+    await project.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 120_000);
+

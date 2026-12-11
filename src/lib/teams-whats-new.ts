@@ -26,3 +26,19 @@ export function teamsAction({ team, viewer, account }: {
   if (audience === "team") return { kind: "got-it" };
   return { kind: "start" };
 }
+
+/** The account menu's Create a team, for someone with no team: the app's own Add a Cloud, which What's new's Team slide
+ * starts too, wherever that slide may show and Add a Cloud can open (`canAddCloud`). Null where it may not. */
+export function createTeamAction({ team, account, canAddCloud, branded, organization, promotions, remote }: {
+  team: boolean;
+  account: CloudAccountState | null;
+  canAddCloud: boolean;
+  branded: boolean;
+  /** An organization runs this desktop; null while that is read. */
+  organization: boolean | null;
+  promotions: boolean;
+  remote: boolean;
+}): { inApp: true } | null {
+  if (team || !canAddCloud || branded || organization !== false || !promotions || remote) return null;
+  return teamsAction({ team: null, viewer: null, account }).kind === "start" ? { inApp: true } : null;
+}

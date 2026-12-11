@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { RuntimeEvent } from "./contracts.ts";
+import { selectReplay, type ReplayEntry } from "./context-rebuild.ts";
 import {
   Handoffs,
   UNSEEN_MAX_BYTES,
   UNSEEN_MAX_MESSAGES,
+  contextText,
   handedStateUsable,
   isContextMessage,
   recordHanded,
@@ -22,6 +24,13 @@ const msg = (id: string, text = `text ${id}`, extra: Partial<ContextMessage> = {
   ({ id, role: "assistant", text, ...extra });
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`);
 const unseenIds = (order: string[], state: HandedState) => unseenMessages(order.map((id) => msg(id)), order, state).map((m) => m.id);
+const CITED = `<!--omb-citation-v1:${"A".repeat(64)}-->\n> Quoted message:\n> the answer`;
+
+describe("contextText", () => {
+  it("keeps a quoted message's hidden citation payload out of what a provider reads", () => {
+    expect(contextText({ text: CITED })).toBe("> Quoted message:\n> the answer");
+  });
+});
 
 describe("recordHanded", () => {
   it("folds a contiguous received run into `through` and keeps the rest as ids", () => {
@@ -93,6 +102,71 @@ describe("sessionStart", () => {
     expect(sessionStart(order, [], ["m3"])).toEqual({ omitted: "m2", sent: ["m3"] });
     expect(sessionStart(order, ["m0", "m1"], [])).toEqual({ sent: ["m0", "m1"] });
   });
+
+  it.each([
+    {
+      label: "full fold",
+      buildHistory: (post: ReplayEntry[]): ReplayEntry[] => [{ id: "f0", role: "user", text: "older" }, { id: "c0", role: "assistant", text: "Compaction summary" }, ...post],
+      firstKeptId: "",
+    },
+    {
+      label: "partial fold",
+      buildHistory: (post: ReplayEntry[]): ReplayEntry[] => [{ id: "f0", role: "user", text: "older" }, post[0]!, { id: "c0", role: "assistant", text: "Compaction summary" }, ...post.slice(1)],
+      firstKeptId: "m1",
+    },
+  ])("marks the dropped middle gap before a post-compaction tail ($label) as omitted", ({ buildHistory, firstKeptId }) => {
+    const post: ReplayEntry[] = [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `m${i + 1}`,
+        role: (i % 2 ? "assistant" : "user") as "user" | "assistant",
+        text: `message ${i + 1} ${"padding ".repeat(25)}`,
+      })),
+      { id: "m13", role: "user", text: "current turn" },
+    ];
+    const history = buildHistory(post);
+    const compacted = selectReplay(history, {
+      budgetBytes: 1_024,
+      maxMessages: 40,
+      excludedIds: new Set(["m13"]),
+      compaction: { id: "c0", firstKeptId, foldedThroughId: "f0", summary: "summary", by: "harness", tokensBefore: 100 },
+    });
+    expect(compacted.compacted).toBeGreaterThan(0);
+    expect(compacted.dropped).toBeGreaterThan(0);
+    expect(compacted.representedIds[0]).toBe("f0");
+    expect(compacted.representedIds).toContain("c0");
+
+    const order = history.map((entry) => entry.id);
+    const omittedMarkerIndex = compacted.transcript.findIndex((entry) => entry.id === "");
+    expect(omittedMarkerIndex).toBeGreaterThanOrEqual(0);
+    const tailFirst = compacted.transcript[omittedMarkerIndex + 1]!.id;
+    const expectedOmitted = order[order.indexOf(tailFirst) - 1]!;
+    const start = sessionStart(order, compacted.representedIds, ["m13"]);
+    expect(start.omitted).toBe(expectedOmitted);
+
+    const state = recordHanded({ session: "new", omitted: start.omitted, ids: [] }, order, start.sent);
+    expect(state).toEqual({ session: "new", omitted: expectedOmitted, through: "m13", ids: [] });
+    expect(unseenIds(order, state)).toEqual([]);
+    expect(unseenIds([...order, "m14"], state)).toEqual(["m14"]);
+  });
+
+  it("keeps post-window messages unseen while omitting an earlier middle gap", () => {
+    const order = ["c0", "m1", "m2", "m3", "m4", "m5", "m6"];
+    // window = compaction record c0 + kept tail [m3, m4]; m5 arrived after the window before carried m6.
+    const start = sessionStart(order, ["c0", "m3", "m4"], ["m6"]);
+    expect(start).toEqual({ omitted: "m2", sent: ["c0", "m3", "m4", "m6"] });
+    const state = recordHanded({ session: "new", omitted: start.omitted, ids: [] }, order, start.sent);
+    expect(unseenIds(order, state)).toEqual(["m5"]);
+  });
+
+  it("leaves omitted undefined when compaction retains every post-compaction message", () => {
+    const order = ["f0", "c0", "m1", "m2", "m3"];
+    expect(sessionStart(order, ["f0", "c0", "m1", "m2"], ["m3"])).toEqual({ sent: ["f0", "c0", "m1", "m2", "m3"] });
+  });
+
+  it("handles a compaction record placed after the kept tail with an earlier dropped gap", () => {
+    const order = ["m0", "m1", "m2", "m3", "m4", "c5", "m6"];
+    expect(sessionStart(order, ["m0", "m1", "m4", "c5"], ["m6"])).toEqual({ omitted: "m3", sent: ["m0", "m1", "m4", "c5", "m6"] });
+  });
 });
 
 describe("renderUnseen", () => {
@@ -154,6 +228,14 @@ describe("renderUnseen", () => {
     const text = withUnseenMessages(renderUnseen([relayed]).block, "Book the flight for Tuesday.");
     expect(text.indexOf("you book the hotel.")).toBeLessThan(text.indexOf(UNSEEN_END));
     expect(text.slice(text.lastIndexOf(UNSEEN_END) + UNSEEN_END.length).trim()).toBe("Book the flight for Tuesday.");
+  });
+
+  it("keeps earlier unseen messages distinct from a coordination continuation", () => {
+    const { block } = renderUnseen([msg("m1", "Has it shipped?", { role: "user" })]);
+    const text = withUnseenMessages(block, "The staging verification passed.", true);
+    expect(text).toContain("User: Has it shipped?");
+    expect(text).not.toContain("Now reply to the user's latest message");
+    expect(text).toContain("[End of those messages. Current continuation follows.]\n\nThe staging verification passed.");
   });
 
   it("never defers the person's own messages, however many are unseen", () => {

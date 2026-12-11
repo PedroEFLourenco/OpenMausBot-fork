@@ -1,7 +1,7 @@
 // Hermes Agent (Nous Research's `hermes acp`), custom-only. ACP ignores `hermes -m` (cmd_acp does not
 // forward it), and OPENAI_API_KEY makes provider:auto resolve to OpenRouter without its key ("HTTP 401:
 // Missing Authentication header"), so injects write providers.<host> and set_model `custom:<host>:<model>`.
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -37,31 +37,28 @@ function quoteYaml(value: string): string {
 }
 
 function upsertHermesProvider(text: string, hostId: string, baseUrl: string, apiKey: string): string {
-  const block = [`  ${hostId}:`, `    base_url: ${quoteYaml(baseUrl)}`, `    api_key: ${quoteYaml(apiKey)}`, ""].join(
-    "\n",
-  );
-  if (/^providers:\s*$/m.test(text)) {
-    const replaced = replaceHermesHostBlock(text, hostId, block);
-    if (replaced !== null) return replaced;
-    return text.replace(/^providers:\s*$/m, `providers:\n${block.trimEnd()}`);
-  }
-  const prefix = text && !text.endsWith("\n") ? `${text}\n` : text;
-  return `${prefix}\nproviders:\n${block}`;
-}
-
-/** Replace `  hostId:` through the next sibling 2-space key or a top-level key. */
-function replaceHermesHostBlock(text: string, hostId: string, block: string): string | null {
+  const block = [`  ${hostId}:`, `    base_url: ${quoteYaml(baseUrl)}`, `    api_key: ${quoteYaml(apiKey)}`];
   const lines = text.split("\n");
-  const start = lines.findIndex((line) => line === `  ${hostId}:`);
-  if (start < 0) return null;
-  let end = start + 1;
-  while (end < lines.length) {
-    const line = lines[end]!;
-    if (/^  \S/.test(line) || /^\S/.test(line)) break;
-    end++;
+  const header = lines.findIndex((line) => /^providers:[ \t\r]*$/.test(line));
+  if (header < 0) {
+    const prefix = text && !text.endsWith("\n") ? `${text}\n` : text;
+    return `${prefix}\nproviders:\n${block.join("\n")}\n`;
   }
-  while (end > start + 1 && lines[end - 1] === "") end--;
-  return [...lines.slice(0, start), ...block.replace(/\n$/, "").split("\n"), ...lines.slice(end)].join("\n");
+
+  let providersEnd = header + 1;
+  while (providersEnd < lines.length && !/^[^\s#]/.test(lines[providersEnd]!)) providersEnd++;
+  const providers = lines.slice(header + 1, providersEnd);
+  const host = providers.findIndex((line) => line.trimEnd() === block[0]);
+  const providerBlock = lines[header]!.endsWith("\r") ? block.map((line) => `${line}\r`) : block;
+  if (host < 0) {
+    lines.splice(header + 1, 0, ...providerBlock);
+  } else {
+    let end = host + 1;
+    while (end < providers.length && !/^ {2}[^\s#]/.test(providers[end]!)) end++;
+    while (end > host + 1 && /^\s*(?:#|$)/.test(providers[end - 1]!)) end--;
+    lines.splice(header + 1 + host, end - host, ...providerBlock);
+  }
+  return lines.join("\n");
 }
 
 export function ensureHermesInjectProvider(
@@ -83,7 +80,14 @@ export function ensureHermesInjectProvider(
     text = "";
   }
   const next = upsertHermesProvider(text, inject.host, host.baseUrl, hostApiKey(host, env));
-  if (next !== text) writeFileSync(path, next);
+  // The provider entry carries its api key, so this file is the server user's alone: the mode applies only when
+  // the write creates it, so an existing file is chmodded too.
+  if (next !== text) {
+    writeFileSync(path, next, { mode: 0o600 });
+    try {
+      chmodSync(path, 0o600);
+    } catch {}
+  }
   return hermesAcpModelId(modelId) ?? modelId;
 }
 
@@ -417,6 +421,7 @@ const support: AcpSupport = {
   displayName: "Hermes",
   access: "custom",
   models: EMPTY,
+  effortLevels: ["none", "low", "medium", "high", "xhigh"],
   resolveModels: (env: Record<string, string | undefined>, config: any, _instanceId: string, _fresh?: boolean, allowEnv?: readonly string[]) => resolveHermesModels(env, config, allowEnv),
   resolveTurnModel: (model, env) => {
     // Never inherit a broad or stale compatibility grant from the parent; bind one concrete model.
@@ -466,13 +471,26 @@ const support: AcpSupport = {
     }
     // Decode only: ensure* here would read process.env and rewrite the user's real ~/.hermes/config.yaml.
     const native = hermesAcpModelId(turn.model);
-    if (!native) return;
-    await applySetting(
-      request,
-      "session/set_model",
-      { sessionId, modelId: native },
-      `model "${native}"`,
-    );
+    if (native) {
+      await applySetting(
+        request,
+        "session/set_model",
+        { sessionId, modelId: native },
+        `model "${native}"`,
+      );
+    }
+    // Hermes' ACP maps `reasoning_effort` onto the live agent's reasoning config; with no effort it resets a pooled
+    // session to Hermes' default. An older build refusing the option (method/params rejected) just runs at its own
+    // effort; a timeout or transport failure could leave the previous turn's effort active, so it fails the turn.
+    const effort = turn.effort ?? "";
+    try {
+      await request("session/set_config_option", { sessionId, configId: "reasoning_effort", value: effort });
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      if (code !== -32601 && code !== -32602) {
+        throw new Error(`Hermes rejected effort "${effort || "default"}" via session/set_config_option: ${(e as Error).message}`);
+      }
+    }
   },
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };

@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Cloud, Gift, Megaphone, Rocket, UsersRound } from "lucide-react";
+import { Cloud, Megaphone, Rocket, UsersRound } from "lucide-react";
 import type { CloudOffer } from "../../../electron/cloud-home.mjs";
 import { itemSeen, rememberNoticeSeen, withDownloadedUpdate, type HistoryAction, type HistoryItem, type HistoryMark, type HistoryModal } from "@/lib/announcement-history";
 import { appVersion, desktopAppVersion } from "@/lib/app-links";
-import { openEmailDraft, openExternalLink } from "@/lib/app-links";
+import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { teamsAction } from "@/lib/teams-whats-new";
 import { installUpdate, useUpdaterState } from "@/lib/updater";
 import { WHATS_NEW_SOURCES, whatsNewView, type WhatsNewView } from "@/lib/whats-new";
-import { useStore } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { localized, type AnnouncementAction, type AnnouncementPlace } from "../../../shared/announcements";
 import { announcementPlaceAction, KIND_ICON, MARK } from "../AnnouncementCard";
 import { GrokBotMark } from "../GrokBotMark";
@@ -24,14 +24,13 @@ import { BODY_TEXT, CHIP, DATE_TEXT, downloadedUpdate, MARK_TILE, QUIET_BUTTON, 
 import { useAnnouncements, type Announcements } from "./use-announcements";
 
 const BUILT_IN_MARK: Record<HistoryMark, ComponentType<IconProps>> = {
-  teams: UsersRound, cloud: Cloud, boat: Gift, modelgo: ModelgoMark, grok: GrokBotMark, "product-hunt": Rocket,
+  teams: UsersRound, cloud: Cloud, modelgo: ModelgoMark, grok: GrokBotMark, "product-hunt": Rocket,
 };
 type NoticeItem = Exclude<HistoryItem, { source: "release" }>;
 
 /** A button that opens what an announcement's own notice opens, never anything else. */
 export interface AnnouncementRun {
   url: (url: string) => void;
-  email: (url: string) => void;
   place: (place: AnnouncementPlace) => void;
   cloudAdd: (action: Extract<HistoryAction, { cloud_add: unknown }>["cloud_add"]) => void;
   cloudHowTo: () => void;
@@ -39,7 +38,6 @@ export interface AnnouncementRun {
 
 function run(action: HistoryAction | AnnouncementAction, to: AnnouncementRun) {
   if ("open_url" in action) to.url(action.open_url);
-  else if ("email" in action) to.email(action.email);
   else if ("open" in action) to.place(action.open);
   else if ("cloud_add" in action) to.cloudAdd(action.cloud_add);
   else to.cloudHowTo();
@@ -128,7 +126,8 @@ function useWhatsNewView(found: Announcements, listed: boolean): WhatsNewView | 
 
 /** A popup from the list, opened again outside the notice queue: nothing about the queue's launch changes. */
 function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; found: Announcements; whatsNew: WhatsNewView | null; onClose: () => void }) {
-  const { state, dispatch } = useStore();
+  const team = useStoreSelector((s) => s.config?.team);
+  const dispatch = useStoreDispatch();
   const [moving, setMoving] = useState(false);
   const item = found.items.find(entry => entry.source === "built-in" && "modal" in entry.entry.open && entry.entry.open.modal === modal);
   const done = () => {
@@ -136,7 +135,7 @@ function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; foun
     onClose();
   };
   if (modal === "teams") {
-    const action = teamsAction({ team: state.config?.team, viewer: found.viewer, account: found.account });
+    const action = teamsAction({ team, viewer: found.viewer, account: found.account });
     return <TeamsPopup action={action} onDone={done}
       onStart={() => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team })} />;
   }
@@ -151,7 +150,7 @@ function Replay({ modal, found, whatsNew, onClose }: { modal: HistoryModal; foun
 
 /** Everything announced to this person, newest first. Opening it clears the red dot (here and on their other pages). */
 export function AnnouncementsPage() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const found = useAnnouncements();
   const [open, setOpen] = useState<HistoryModal | null>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -163,7 +162,6 @@ export function AnnouncementsPage() {
   useEffect(() => { if (found.unread) found.markRead(); }, [found.unread]);
   const to: AnnouncementRun = {
     url: url => void openExternalLink(url).catch(() => undefined),
-    email: url => void openEmailDraft(url).catch(() => undefined),
     place: place => dispatch(announcementPlaceAction(place)),
     cloudAdd: source => dispatch({ type: "openCloudAdd", source }),
     cloudHowTo: () => dispatch({ type: "cloudHowTo", open: true }),

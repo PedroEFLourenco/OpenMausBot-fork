@@ -1,6 +1,31 @@
 {
   "hosts": [
     {
+      "host": "acme.mausbot.cloud",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "agentclientprotocol.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "ai.google.dev",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "api.cartesia.ai",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "api.cursor.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
       "host": "app.netlify.com",
       "heldAt": "2026-11-27",
       "upstream": "f07ef1426"
@@ -11,14 +36,74 @@
       "upstream": "f07ef1426"
     },
     {
+      "host": "bitwarden.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "connect.composio.dev",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "docs.grok.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "grok.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "huggingface.co",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "modelcontextprotocol.io",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "modelgo-web-api.modelgo.ai",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "nodejs.org",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "open.bigmodel.cn",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "play.cartesia.ai",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
       "host": "relay1.openmausbot.com",
       "heldAt": "2026-11-26",
       "upstream": "fcce0b6de"
     },
     {
+      "host": "start.1password.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
+    },
+    {
       "host": "team-rota.netlify.app",
       "heldAt": "2026-11-27",
       "upstream": "f07ef1426"
+    },
+    {
+      "host": "www.npmjs.com",
+      "heldAt": "2026-12-11",
+      "upstream": "22f1e2dd7"
     }
   ]
 }

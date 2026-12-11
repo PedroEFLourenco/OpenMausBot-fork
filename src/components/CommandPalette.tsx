@@ -1,6 +1,7 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { memo, useEffect, useRef, useState } from "react";
-import { MessageSquare, Search, SunMoon, Users } from "lucide-react";
+import { MessageSquare, Search, Sparkles, SunMoon, Users } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { api, openBot } from "@/state/store";
 import { useBotsApartFromTurns, useGroupsApartFromTurns, type BotApartFromTurns, type GroupApartFromTurns } from "@/state/apart-from-turns";
@@ -18,6 +19,7 @@ import { applySkinChoice, THEME_SKINS } from "@/lib/skins";
 type PaletteEntry =
   | { kind: "bot"; bot: BotApartFromTurns }
   | { kind: "room"; group: GroupApartFromTurns }
+  | { kind: "skills" }
   | { kind: "theme" }
   | { kind: "message"; hit: SearchHit };
 
@@ -93,11 +95,13 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   if (!open) return null;
 
   const bots = rankByName(allBots.filter((b) => !b.hidden), q);
-  const rooms = rankByName(groups, q);
+  const rooms = rankByName(groups.map((group) => ({ ...group, name: groupDisplayName(group) })), q);
+  const skillsCommand = t("sidebar.nav.skills").toLowerCase().includes(q) || "skills".includes(q);
   const themeCommand = t("palette.toggleTheme").toLowerCase().includes(q);
   const entries: PaletteEntry[] = [
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
     ...rooms.map((group): PaletteEntry => ({ kind: "room", group })),
+    ...(skillsCommand ? [{ kind: "skills" } as const] : []),
     ...(themeCommand ? [{ kind: "theme" } as const] : []),
     ...(q ? messageHits.map((hit): PaletteEntry => ({ kind: "message", hit })) : []),
   ];
@@ -111,6 +115,8 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
       } catch (error) {
         dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
       }
+    } else if (entry.kind === "skills") {
+      dispatch({ type: "showSkills" });
     } else if (entry.kind === "theme") {
       applySkinChoice(readColorScheme() === "dark" ? THEME_SKINS.light : THEME_SKINS.dark);
     } else if (entry.kind === "bot") {
@@ -142,7 +148,8 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   };
 
   const roomOffset = bots.length;
-  const themeOffset = bots.length + rooms.length;
+  const skillsOffset = bots.length + rooms.length;
+  const themeOffset = skillsOffset + (skillsCommand ? 1 : 0);
   const messageOffset = themeOffset + (themeCommand ? 1 : 0);
 
   const row = (key: string, index: number, onPick: () => void, children: React.ReactNode, twoLine = false) => (
@@ -225,15 +232,25 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
               () => void activate({ kind: "room", group }),
               <>
                 <Users size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                <span className="truncate text-[14px] text-ink">{group.name}</span>
+                <span className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
               </>,
             ),
           )}
-          {themeCommand && (
+          {(skillsCommand || themeCommand) && (
             <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
               {t("palette.commands")}
             </div>
           )}
+          {skillsCommand &&
+            row(
+              "command:skills",
+              skillsOffset,
+              () => void activate({ kind: "skills" }),
+              <>
+                <Sparkles size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
+                <span className="truncate text-[14px] text-ink">{t("sidebar.nav.skills")}</span>
+              </>,
+            )}
           {themeCommand &&
             row(
               "command:theme",

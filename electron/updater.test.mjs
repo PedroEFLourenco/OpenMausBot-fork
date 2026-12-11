@@ -16,10 +16,16 @@ const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
 
-const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "" }));
+const fixture = vi.hoisted(() => ({
+  autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(), battery: false,
+  blocker: { start: vi.fn(() => 1), stop: vi.fn() },
+}));
 
 vi.mock("electron", () => ({
-  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn() },
+  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn(),
+    on: (event, listener) => fixture.appListeners.set(event, listener) },
+  powerMonitor: { on: (event, listener) => fixture.powerListeners.set(event, listener), isOnBatteryPower: () => fixture.battery },
+  powerSaveBlocker: fixture.blocker,
   clipboard: { writeText: vi.fn() },
   ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
 }));
@@ -124,6 +130,11 @@ const settle = async () => {
 beforeEach(() => {
   fixture.home = mkdtempSync(join(tmpdir(), "omb-updater-home-"));
   localOriginModule.setLocalOrigin(LOCAL);
+  fixture.appListeners.clear();
+  fixture.powerListeners.clear();
+  fixture.blocker.start.mockClear();
+  fixture.blocker.stop.mockClear();
+  fixture.battery = false;
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -157,7 +168,7 @@ function bridgeFor(origin, { clicked = false, rule = null } = {}) {
 
 it("My Cloud's page gets the update bridge, and it restarts the app only on the person's click", async () => {
   const local = bridgeFor(LOCAL);
-  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(local.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   expect(local.asked, "this computer's page has the whole bridge without asking").toEqual([]);
   await local.bridge.updater.install();
   expect(local.invoked).toEqual([["update:install"]]);
@@ -165,14 +176,16 @@ it("My Cloud's page gets the update bridge, and it restarts the app only on the 
   const rule = mainRule();
   rule.show(page(CLOUD), "cloud");
   const cloud = bridgeFor(CLOUD, { rule });
-  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen"]);
+  expect(Object.keys(cloud.bridge.updater).sort()).toEqual(["check", "install", "onState", "seen", "setAutomatic"]);
   await expect(cloud.bridge.updater.install()).rejects.toThrow(/Restart to update/);
+  await expect(cloud.bridge.updater.setAutomatic(false), "a page cannot turn updates off without the person's click").rejects.toThrow(/automatic updates/);
   await cloud.bridge.updater.check();
   cloud.bridge.updater.onState(() => {});
   expect(cloud.invoked).toEqual([["update:check"], ["update:get-state"]]);
   const clicked = bridgeFor(CLOUD, { clicked: true, rule });
   await clicked.bridge.updater.install();
-  expect(clicked.invoked).toEqual([["update:install"]]);
+  await clicked.bridge.updater.setAutomatic(false);
+  expect(clicked.invoked).toEqual([["update:install"], ["update:set-automatic", false]]);
 });
 
 it("another server's page never gets the update bridge; My Cloud's does, even while the sign-in restores", () => {
@@ -253,6 +266,19 @@ it("a downloaded update installs when the app quits, except a system package, wh
   }
 });
 
+it("a .deb tree on a computer with no apt-get is told why, instead of a sudo command that cannot run", async () => {
+  const path = process.env.PATH;
+  const { updater } = await load(() => false);
+  // Hand-off copies a command for the person to run. On Arch an unpacked .deb tree got `sudo apt-get install -y`, which
+  // cannot exist there; the notice names the AppImage that replaces itself on Restart instead.
+  process.env.PATH = join(tmpdir(), "omb-no-package-manager");
+  try {
+    await expect(updater.handOffDownloadedPackage("deb")(["/home/u/OpenMausBot.deb"])).rejects.toThrow(/has no apt-get/);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
 it("a downloaded update installs by itself at a quiet moment on macOS and Windows, and Linux installs stay the person's", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const resourcesPath = process.resourcesPath;
@@ -290,6 +316,49 @@ it("a downloaded update installs by itself at a quiet moment on macOS and Window
     else process.env.APPIMAGE = appImage;
     rmSync(resources, { recursive: true, force: true });
   }
+});
+
+it("with automatic updates off, nothing is fetched or installed by itself, a staged update waits for Restart, and Check for updates still works", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const quiet = { locked: () => true, idleMs: () => 0, typedAt: () => 0, shown: () => true, busy: () => null, work: async () => null, watch: () => {} };
+  try {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let saved = false;
+    const prefs = { autoUpdates: () => saved, setAutoUpdates: (on) => { saved = on; } };
+    const { updater, autoUpdater, handlers } = await load(() => true);
+    updater.startUpdater(quiet, prefs);
+    expect(autoUpdater.autoInstallOnAppQuit, "a download never installs on quit").toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    await settle();
+    expect(autoUpdater.checkForUpdates, "no background checks").not.toHaveBeenCalled();
+    expect(await handlers.get("update:get-state")({})).toMatchObject({ status: "idle", automatic: false });
+    expect(updater.unattendedUpdates()).toBe("restart");
+
+    await handlers.get("update:check")({});
+    await settle();
+    expect(autoUpdater.downloadUpdate, "Check for updates still downloads").toHaveBeenCalledTimes(1);
+    const staged = await handlers.get("update:get-state")({});
+    expect(staged.status).toBe("downloaded");
+    expect(staged.installsByItself).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await settle();
+    expect(autoUpdater.quitAndInstall, "no quiet install").not.toHaveBeenCalled();
+
+    expect(await handlers.get("update:set-automatic")({}, true)).toMatchObject({ automatic: true, installsByItself: true });
+    expect(saved).toBe(true);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    expect(await handlers.get("update:set-automatic")({}, false)).toMatchObject({ automatic: false });
+    expect(saved).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit, "turning it off stops an install on quit already staged").toBe(false);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+it("automatic updates are only switched from this app's window", async () => {
+  const { updater, handlers } = await load(() => false);
+  updater.startUpdater(null, { autoUpdates: () => true, setAutoUpdates: vi.fn() });
+  expect(() => handlers.get("update:set-automatic")({}, false)).toThrow(/only available/);
 });
 
 it("My Cloud's page hears \"Restart to update\" once the sign-in it loaded before is restored", async () => {
@@ -341,10 +410,78 @@ it("downloads an update by itself: the first check after launch starts it, and n
   expect(statuses.at(-1)).toBe("downloaded");
 });
 
+
+it("releases a stalled download's wake lock after an hour and releases a fresh one on quit", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS);
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  const fresh = await load(() => true);
+  fresh.autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fresh.updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  fixture.appListeners.get("before-quit")();
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("lets the computer sleep while an update downloads on battery, and holds it awake once plugged in", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fixture.battery = true;
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(autoUpdater.downloadUpdate).toHaveBeenCalled();
+  expect(fixture.blocker.start).not.toHaveBeenCalled();
+
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  fixture.battery = true;
+  fixture.powerListeners.get("on-battery")();
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2);
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2 + 15_000);
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("checks quietly after resume and respects the automatic updates switch", async () => {
+  const { updater, autoUpdater, handlers } = await load(() => true);
+  let automatic = true;
+  updater.startUpdater(null, { autoUpdates: () => automatic });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded" });
+  autoUpdater.checkForUpdates = vi.fn(async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); });
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(process.platform === "darwin" ? 0 : 1);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded", version: "2.0.0" });
+
+  automatic = false;
+  autoUpdater.checkForUpdates.mockClear();
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+});
+
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {
   const rule = mainRule();
   const { handlers } = await load(rule.pageAllowed);
-  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen"]);
+  expect([...handlers.keys()].sort()).toEqual(["update:check", "update:for-server-page", "update:get-state", "update:install", "update:seen", "update:set-automatic"]);
 
   const cloud = page(CLOUD);
   rule.show(cloud, "cloud");
