@@ -154,9 +154,14 @@ node scripts/fork-update.mjs install
 
 ### Update
 
-- In the app: Settings > **Custom settings** > **Updates** > **Check for updates**, then **Install and restart**.
+- In the app: Settings > **Custom settings** > **Updates** > **Check for updates**. When an update is found, click
+  **Prepare update**, then **Install and restart**. Only **Prepare update** merges, runs the checks and builds.
   Custom settings also holds the network guard, the earlier versions and export and import of bots.
-- In Terminal:
+- In Terminal, check, then prepare:
+
+  ```bash
+  pnpm fork:check
+  ```
 
   ```bash
   pnpm fork:update

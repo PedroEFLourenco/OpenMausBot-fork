@@ -44,7 +44,7 @@ Do these steps once, in this folder.
    This command builds `fork/main` in a separate folder (`~/.openmausbot/fork-update/work`), runs the checks, builds
    `OpenMausBot+.app`, signs it, quits the running app, keeps the old app as an earlier version, installs the new one
    in `/Applications` and opens it. It also records this
-   folder as the fork's source and sets up the nightly job. The first build takes a long time (30–60 minutes):
+   folder as the fork's source and sets up the nightly check. The first build takes a long time (30–60 minutes):
    it downloads the browser engine, DuckDB and other native parts.
 
 4. Grant the permissions again when macOS asks: Screen Recording, Accessibility and the microphone. The new app has a
@@ -68,14 +68,33 @@ opens it.
 **From the app.** Open Settings > **Custom settings** > **Updates**. Custom settings sits under This app, beside
 Appearance; search Settings for "custom" to find it.
 
-- **Check for updates** merges the newest official source into your fork, runs the checks and builds the app. It does
-  not install it.
+- **Check for updates** fetches the official source and compares it with your fork. It merges, builds and runs
+  nothing else, so it costs no Claude Code tokens. When the official source has changes your fork lacks, the status
+  says "An official update is ready to be prepared".
+- **Prepare update** appears when a check found an update, or when an earlier preparation stopped. It merges the
+  official source into your fork, runs the checks and builds the app. It does not install it. Only this button, or
+  `pnpm fork:update` in Terminal, prepares an update.
 - **Install and restart** appears when a build is ready. The app quits, the new build replaces it, and it opens again.
-- **Prepare updates every night** runs the same preparation at 03:30. It never installs by itself.
+  The install runs as its own launchd job, outside the app, so quitting the app cannot stop it halfway. The same
+  goes for a rollback.
+- **Check for updates every night** runs the check at 03:30. When it finds an update, Settings and the sidebar's
+  account menu show it. It never prepares or installs an update.
 - **Fix conflicts with Claude Code** lets Claude Code resolve a merge conflict or a failed check under the fork's
-  rules. Every check must pass again before a build is offered.
+  rules, while you prepare an update. Every check must pass again before a build is offered.
+
+Older builds send `prepare` from their **Check for updates** button and `prepare --nightly` from their nightly job.
+The updater treats both as a check: only `prepare-update` prepares. The next install, or a change to the nightly
+switch, rewrites the job.
+
+When you roll back to an older build and change a setting there, that build writes its own default for the nightly
+switch. If you had turned the nightly check off, turn it off again after you come back. The job only checks, so this
+costs no Claude Code tokens.
 
 **From Terminal.**
+
+```bash
+pnpm fork:check
+```
 
 ```bash
 pnpm fork:update
@@ -94,6 +113,17 @@ and the host shows under **Network guard** with an **Unblock** button.
 
 - Read the log in Settings (**Update log > Show**) or in `~/.openmausbot/fork-update/update.log`.
 - Roll back to an earlier version (see below).
+- If an install or a rollback stopped halfway (the app was force quit, the Mac restarted), click **Check for
+  updates**: the app quits and the new build opens. The nightly check finishes it by itself only when the app is not
+  open; when it is open, the check leaves it and the status (or, in an older build, the update log) says to click
+  **Check for updates**. **Prepare update** waits until it is finished. To finish it from Terminal, quit the app, then
+  run:
+
+  ```bash
+  node scripts/fork-update.mjs resume --here
+  ```
+
+  Finishing an install only moves the prepared build into place. It never prepares an update.
 
 - See the state:
 
@@ -199,4 +229,5 @@ Settings > **Custom settings** > **Network guard** has four modes:
 |---|---|
 | `~/.openmausbot/fork.json` | The guard mode, approved hosts and update switches. |
 | `~/.openmausbot/fork-update/` | The update worktree, the staged build, the previous build, the log and the state. |
-| `~/Library/LaunchAgents/com.openmausbot.fork-update.plist` | The nightly job, while it is on. |
+| `~/Library/LaunchAgents/com.openmausbot.fork-update.plist` | The nightly check, while it is on. |
+| `~/.openmausbot/fork-update/run.plist` | The one-shot launchd job (`com.openmausbot.fork-update.run`) that runs an install or a rollback. |

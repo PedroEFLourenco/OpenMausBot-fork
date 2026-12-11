@@ -2,34 +2,45 @@
 // The fork's updater: merges the official source into fork/main, keeps the fork's privacy and token changes, checks
 // them, builds the macOS app and installs it.
 //
-//   node scripts/fork-update.mjs prepare [--nightly]   merge upstream, check, build, stage (no install)
-//   node scripts/fork-update.mjs build                 check and build fork/main as it is, stage it
-//   node scripts/fork-update.mjs install               install the staged build in /Applications and restart it
-//   node scripts/fork-update.mjs rollback [id]         put an earlier build back (the newest saved one by default)
-//   node scripts/fork-update.mjs versions              list the earlier builds kept for a rollback
-//   node scripts/fork-update.mjs setup                 record this checkout as the fork's source; sync the nightly job
-//   node scripts/fork-update.mjs status                print the last status
+//   node scripts/fork-update.mjs check           fetch the official source and say whether fork/main lacks any of it
+//   node scripts/fork-update.mjs prepare-update  merge upstream, check, build, stage (no install); on the person's order
+//   node scripts/fork-update.mjs build           check and build fork/main as it is, stage it
+//   node scripts/fork-update.mjs install         install the staged build in /Applications and restart it
+//   node scripts/fork-update.mjs rollback [id]   put an earlier build back (the newest saved one by default)
+//   node scripts/fork-update.mjs versions        list the earlier builds kept for a rollback
+//   node scripts/fork-update.mjs setup           record this checkout as the fork's source; sync the nightly check
+//   node scripts/fork-update.mjs status          print the last status
+//
+// `prepare`, with or without --nightly, only checks: older builds send it.
 //
 // Progress goes to ~/.openmausbot/fork-update/update.log; the state to status.json beside it.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
-import { KEPT_VERSIONS, listVersions, readInstalled, readUpdateStatus, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
+import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
-const SCRIPT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SCRIPT = fileURLToPath(import.meta.url);
+const SCRIPT_ROOT = join(dirname(SCRIPT), "..");
+/** Tests point installs at a fake folder. The app never sets it: the script gets no OMB_* variable from the app. */
+const APPLICATIONS = process.env.OMB_FORK_APPLICATIONS || "/Applications";
 const APP_NAME = "OpenMausBot+.app";
 /** Names this app had in /Applications before: the official app, and fork builds before the rename. */
 const APP_NAMES = [APP_NAME, "OpenMausBot.app"];
 const APP_FILE = /^OpenMausBot\+?\.app$/;
 const BUNDLE_ID = "com.openmausbot.app";
-const RUNNING_APP = "/Applications/OpenMausBot\\+?\\.app/Contents/MacOS/";
+/** Any copy, also one opened from the saved versions after an install was cut off. */
+const RUNNING_APP = "OpenMausBot\\+?\\.app/Contents/MacOS/";
+const APP_EXECUTABLE = /\/OpenMausBot\+?\.app\/Contents\/MacOS\/[^/]+$/;
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
 const CLAUDE_TIMEOUT_MS = 60 * 60 * 1000;
+const CHECK_WAIT_MS = 2 * 60 * 1000;
+const LOCK_SETUP_MS = 10_000;
+const BRIEF_HOLDERS = new Set(["check", "handoff"]);
 /** Tests that prove the fork's own guarantees: token use, the guards, no Full access or bypass mode, the updater. */
 const KEY_TESTS = [
   "server/fork-no-full-access.test.ts",
@@ -42,6 +53,8 @@ const KEY_TESTS = [
   "server/routes/fork.test.ts",
   "server/fork-routes.e2e.test.ts",
   "server/fork-transfer.e2e.test.ts",
+  "src/fork/update-item.test.ts",
+  "src/fork/ForkSettings.dom.test.ts",
 ];
 
 const dataDir = defaultDataDir();
@@ -55,7 +68,7 @@ function log(message) {
 }
 
 function setStatus(patch, replace = false) {
-  const next = { ...(replace ? {} : readUpdateStatus(dataDir)), ...patch, pid: process.pid, updatedAt: new Date().toISOString() };
+  const next = { ...(replace ? {} : rawStatus()), notice: undefined, ...patch, pid: process.pid, updatedAt: new Date().toISOString() };
   writeFileSync(paths.status, `${JSON.stringify(next, null, 2)}\n`);
   return next;
 }
@@ -87,25 +100,91 @@ function run(command, args, { cwd, env, step, allowFail = false, capture = false
 
 const git = (cwd, args, options = {}) => run("git", args, { cwd, capture: true, ...options });
 
-function acquireLock() {
-  try {
-    mkdirSync(paths.lock);
-  } catch {
-    const owner = Number(readFileSync(join(paths.lock, "pid"), "utf8").trim() || 0);
-    let alive = false;
+/** The lock's owner: a live process, "starting" while a new owner has not written its pid yet, or null when stale. */
+function lockOwner() {
+  const read = (name) => {
     try {
-      if (owner) process.kill(owner, 0);
-      alive = owner > 0;
-    } catch {}
-    if (alive) {
-      log(`another update (pid ${owner}) is running; this one stops`);
-      process.exit(0);
+      return readFileSync(join(paths.lock, name), "utf8").trim();
+    } catch {
+      return "";
     }
-    rmSync(paths.lock, { recursive: true, force: true });
-    mkdirSync(paths.lock);
+  };
+  const pid = Number(read("pid") || 0);
+  if (!pid) {
+    try {
+      return Date.now() - statSync(paths.lock).mtimeMs < LOCK_SETUP_MS ? "starting" : null;
+    } catch {
+      return "starting";
+    }
   }
+  try {
+    process.kill(pid, 0);
+    return { pid, action: read("action") };
+  } catch (error) {
+    return error?.code === "EPERM" ? { pid, action: read("action") } : null;
+  }
+}
+
+/** The person learns why a click did nothing. The owner's pid stays, so its status still reads as running. */
+function noteRefused(owner) {
+  let raw = {};
+  try {
+    raw = JSON.parse(readFileSync(paths.status, "utf8"));
+  } catch {}
+  writeFileSync(paths.status, `${JSON.stringify({ ...raw, notice: `Another update action (${owner.action || "update"}) was running, so this one did not start.`, updatedAt: new Date().toISOString() }, null, 2)}\n`);
+}
+
+/** Removes a lock whose owner is gone. Only the holder of the `.clearing` folder removes one, and it looks again first,
+ * so a lock another process has just taken is never removed. */
+function clearStaleLock() {
+  const clearing = `${paths.lock}.clearing`;
+  try {
+    mkdirSync(clearing);
+  } catch {
+    try {
+      if (Date.now() - statSync(clearing).mtimeMs > LOCK_SETUP_MS) rmSync(clearing, { recursive: true, force: true });
+    } catch {}
+    return;
+  }
+  try {
+    if (lockOwner() === null) rmSync(paths.lock, { recursive: true, force: true });
+  } finally {
+    rmSync(clearing, { recursive: true, force: true });
+  }
+}
+
+/** mkdir is the only step that takes the lock, so two waiters never both hold it. A check and a hand-off to launchd
+ * hold it for seconds: any other action waits for them. */
+function acquireLock(lockAction) {
+  const waitUntilTime = Date.now() + CHECK_WAIT_MS;
+  for (;;) {
+    try {
+      mkdirSync(paths.lock);
+      break;
+    } catch {}
+    const found = lockOwner();
+    const timeUp = Date.now() >= waitUntilTime;
+    if (found === null && !timeUp) {
+      clearStaleLock();
+      spawnSync("sleep", ["0.2"]);
+      continue;
+    }
+    const owner = found === null || found === "starting" ? { pid: 0, action: "" } : found;
+    if ((found === "starting" || (BRIEF_HOLDERS.has(owner.action) && owner.action !== lockAction)) && !timeUp) {
+      spawnSync("sleep", ["1"]);
+      continue;
+    }
+    log(`another update (${owner.action || "update"}${owner.pid ? `, pid ${owner.pid}` : ""}) holds the lock; this one stops`);
+    if (action !== "check") noteRefused(owner);
+    process.exit(0);
+  }
+  writeFileSync(join(paths.lock, "action"), lockAction);
   writeFileSync(join(paths.lock, "pid"), String(process.pid));
-  process.on("exit", () => rmSync(paths.lock, { recursive: true, force: true }));
+  process.on("exit", () => {
+    try {
+      if (readFileSync(join(paths.lock, "pid"), "utf8").trim() === String(process.pid)) rmSync(paths.lock, { recursive: true, force: true });
+    } catch {}
+  });
 }
 
 function repoRoot() {
@@ -337,10 +416,37 @@ function buildApp(cwd) {
   return staged;
 }
 
-async function prepare({ nightly }) {
+/** The installed build holds `upstream` while fork/main does not: install left the branch move pending. */
+function pendingMove(repo, upstream) {
+  const commit = readInstalled(dataDir)?.commit;
+  if (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/.test(commit)) return false;
+  return git(repo, ["merge-base", "--is-ancestor", upstream, commit], { allowFail: true }).code === 0;
+}
+
+async function check() {
+  if (await finishInterrupted()) return;
+  const repo = repoRoot();
+  let found;
+  try {
+    ensureUpstream(repo);
+    const upstream = git(repo, ["rev-parse", "upstream/main"], { step: "compare" }).stdout.trim();
+    const upstreamSubject = git(repo, ["log", "-1", "--format=%s", "upstream/main"], { step: "compare" }).stdout.trim();
+    const behind = Number(git(repo, ["rev-list", "--count", `${FORK_BRANCH}..${upstream}`], { step: "compare" }).stdout.trim());
+    found = { upstream, upstreamSubject, behind, checkedAt: new Date().toISOString(), pendingMove: behind > 0 && pendingMove(repo, upstream) };
+  } catch (error) {
+    log(`check failed: ${error instanceof Error ? error.message : String(error)}`);
+    found = { failedStep: error instanceof StepFailed ? error.step : "compare" };
+  }
+  const { patch, replace } = checkOutcome(readUpdateStatus(dataDir), found);
+  if (!("failedStep" in found)) log(`checked upstream ${found.upstream.slice(0, 9)}: ${patch.state ?? `the ${readUpdateStatus(dataDir).state} update stays`}${patch.behind ? `, ${patch.behind} new commits` : ""}`);
+  return setStatus(patch, replace);
+}
+
+async function prepare() {
+  if (refuseOverCutOffInstall()) return;
   const settings = readForkSettings(dataDir);
   const repo = repoRoot();
-  setStatus({ state: "running", step: "fetch", startedAt: new Date().toISOString(), nightly }, true);
+  setStatus({ state: "running", step: "fetch", startedAt: new Date().toISOString() }, true);
   ensureUpstream(repo);
   const upstream = git(repo, ["rev-parse", "upstream/main"]).stdout.trim();
   const upstreamSubject = git(repo, ["log", "-1", "--format=%s", "upstream/main"]).stdout.trim();
@@ -367,7 +473,8 @@ async function prepare({ nightly }) {
 }
 
 /** fork/main as it is, checked and built in the update worktree. */
-function buildCurrent() {
+async function buildCurrent() {
+  if (refuseOverCutOffInstall()) return;
   const repo = repoRoot();
   setStatus({ state: "running", step: "worktree", startedAt: new Date().toISOString() }, true);
   prepareWorktree(repo);
@@ -380,16 +487,44 @@ function buildCurrent() {
   return setStatus({ state: "ready", step: undefined, merged, version, appPath, finishedAt: new Date().toISOString() });
 }
 
-function appRunning() {
-  return run("pgrep", ["-f", RUNNING_APP], { capture: true, allowFail: true }).code === 0;
+/** The app's main processes, wherever the bundle is: pgrep finds candidates, and ps keeps those whose executable is
+ * the bundle's own, so a process that only names the path (a `tail` of a log) is left alone. Not logged: it polls. */
+function appPids() {
+  const found = spawnSync("pgrep", ["-f", RUNNING_APP], { encoding: "utf8" }).stdout ?? "";
+  return found.split("\n").map(Number).filter((pid) => pid > 0 && pid !== process.pid)
+    .filter((pid) => APP_EXECUTABLE.test((spawnSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }).stdout ?? "").trim()));
 }
 
+let quitByUs = false;
+
+/** osascript first: the app runs its normal quit. A consent prompt nobody answers must not hold the install, so it gets
+ * 30 s. Then SIGTERM by pid (Electron quits normally on it), and pkill last. */
 function quitApp() {
-  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true });
-  if (!waitUntil(() => !appRunning(), 90_000)) {
-    run("pkill", ["-TERM", "-f", RUNNING_APP], { allowFail: true, capture: true });
-    waitUntil(() => !appRunning(), 20_000);
+  if (!appPids().length) return;
+  quitByUs = true;
+  run("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`], { allowFail: true, capture: true, timeout: 30_000 });
+  if (waitUntil(() => !appPids().length, 60_000)) return;
+  for (const pid of appPids()) {
+    log(`the app (pid ${pid}) did not quit; sending SIGTERM`);
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {}
   }
+  if (waitUntil(() => !appPids().length, 20_000)) return;
+  run("pkill", ["-TERM", "-f", RUNNING_APP], { allowFail: true, capture: true });
+  waitUntil(() => !appPids().length, 10_000);
+}
+
+/** After an install or a rollback fails, the app it quit opens again: the one in the Applications folder, else the
+ * newest saved version. Without it, the person is left with no app and no Settings to read why. */
+function reopenAfterFailure() {
+  if (!quitByUs) return;
+  const inPlace = appsInPlace()[0];
+  const newest = listVersions(dataDir)[0];
+  const app = inPlace ? join(APPLICATIONS, inPlace) : newest ? join(paths.versions, newest.id, newest.appName) : null;
+  if (!app) return log("the update failed and no app is left to open");
+  log(`the update failed; opening ${app} again`);
+  run("open", [app], { allowFail: true });
 }
 
 function plistVersion(app) {
@@ -400,32 +535,53 @@ function isForkBuild(app) {
   return run("/bin/zsh", ["-c", `codesign -dvv ${JSON.stringify(app)} 2>&1 | grep -q "Authority=${SIGNING_IDENTITY}"`], { capture: true, allowFail: true }).code === 0;
 }
 
-/** Keeps `app` among the saved versions, with what is known of it, then drops the oldest past KEPT_VERSIONS. */
+/** The status file as written, without readUpdateStatus's reading of a dead run as failed. */
+function rawStatus() {
+  try {
+    return JSON.parse(readFileSync(paths.status, "utf8"));
+  } catch {
+    return { state: "idle" };
+  }
+}
+
+/** Moves `app` into a new saved version. version.json goes first, so a cut leaves either the app where it was or a
+ * complete saved version. The slow reads (plutil, codesign) happen before the move. */
 function saveVersion(app, known = {}) {
   const name = basename(app);
   const version = known.version ?? plistVersion(app);
+  const label = known.label ?? (isForkBuild(app) ? null : "official");
   const savedAt = new Date().toISOString();
   const id = `${savedAt.replace(/[:.]/g, "-")}_${version}`.replace(/[^A-Za-z0-9._-]/g, "-");
   const target = join(paths.versions, id);
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "version.json"), `${JSON.stringify({ id, version, commit: known.commit ?? null, label, appName: name, savedAt, installedAt: known.installedAt ?? null }, null, 2)}\n`);
   moveApp(app, join(target, name));
-  writeFileSync(join(target, "version.json"), `${JSON.stringify({ id, version, commit: known.commit ?? null, label: known.label ?? (isForkBuild(join(target, name)) ? null : "official"), appName: name, savedAt, installedAt: known.installedAt ?? null }, null, 2)}\n`);
+  log(`kept ${app} as the saved version ${version} (${id})`);
+  return id;
+}
+
+/** Run only once the new app is in place: drops saved versions a cut-off run left unusable, then the oldest past
+ * KEPT_VERSIONS. */
+function pruneVersions() {
+  for (const id of brokenVersions(dataDir)) {
+    rmSync(join(paths.versions, id), { recursive: true, force: true });
+    log(`removed the unusable saved version ${id}`);
+  }
   for (const old of listVersions(dataDir).slice(KEPT_VERSIONS)) {
     rmSync(join(paths.versions, old.id), { recursive: true, force: true });
     log(`dropped the saved version ${old.version} (${old.id})`);
   }
-  return id;
 }
 
-/** Every copy of the app in /Applications goes to the saved versions; the one the last install recorded keeps its commit. */
+function appsInPlace() {
+  return APP_NAMES.filter((name) => existsSync(join(APPLICATIONS, name)));
+}
+
+/** Every copy of the app in the Applications folder goes to the saved versions; the one the last install recorded keeps
+ * its commit. */
 function saveInstalled() {
   const installed = readInstalled(dataDir);
-  for (const name of APP_NAMES) {
-    const app = join("/Applications", name);
-    if (!existsSync(app)) continue;
-    const known = installed?.appName === name ? installed : {};
-    log(`keeping ${app} as a saved version`);
-    saveVersion(app, known);
-  }
+  for (const name of appsInPlace()) saveVersion(join(APPLICATIONS, name), installed?.appName === name ? installed : {});
 }
 
 /** A build kept by an earlier updater in fork-update/previous joins the saved versions. */
@@ -448,13 +604,17 @@ function waitUntil(test, ms) {
   return test();
 }
 
+/** A rename where it can. Across volumes, ditto copies to a side folder first, so a cut never leaves half an app at `to`. */
 function moveApp(from, to) {
   rmSync(to, { recursive: true, force: true });
   mkdirSync(dirname(to), { recursive: true });
   try {
     renameSync(from, to);
   } catch {
-    run("ditto", [from, to], { step: "install" });
+    const partial = `${to}.partial`;
+    rmSync(partial, { recursive: true, force: true });
+    run("ditto", [from, partial], { step: "install" });
+    renameSync(partial, to);
     rmSync(from, { recursive: true, force: true });
   }
 }
@@ -474,60 +634,146 @@ function advanceForkBranch(merged) {
   return git(repo, ["merge", "--ff-only", "--quiet", merged], { allowFail: true }).code === 0 ? "moved" : "pending";
 }
 
-async function install() {
-  const status = readUpdateStatus(dataDir);
-  const name = existsSync(paths.ready) ? readdirSync(paths.ready).find((each) => APP_FILE.test(each)) : undefined;
-  if (status.state !== "ready" || !name) throw new StepFailed("install", "There is no prepared build to install.");
-  setStatus({ state: "installing", step: "quit app" });
-  quitApp();
-  setStatus({ step: "swap" });
+function readyApp() {
+  return existsSync(paths.ready) ? readdirSync(paths.ready).find((each) => APP_FILE.test(each)) : undefined;
+}
+
+/** Installs the prepared build. Each step looks at what is on disk, so the same code finishes an install that was cut
+ * off: a build still in ready/ goes in, and one already in the Applications folder stays. */
+async function install({ resume = false } = {}) {
+  const status = rawStatus();
+  const name = readyApp();
+  if (!resume && (status.state !== "ready" || !name)) throw new StepFailed("install", "There is no prepared build to install.");
+  setStatus({ state: "installing", installing: "install", step: "swap" });
+  let target;
+  if (name) {
+    quitApp();
+    saveInstalled();
+    target = join(APPLICATIONS, name);
+    moveApp(join(paths.ready, name), target);
+  } else {
+    const inPlace = appsInPlace()[0];
+    if (!inPlace) throw new StepFailed("install", "The prepared build is gone and no app is installed. Roll back to a saved version in Terminal: node scripts/fork-update.mjs rollback");
+    target = join(APPLICATIONS, inPlace);
+  }
+  log(`the new build is in ${target}`);
+  setStatus({ step: "record" });
+  recordInstalled({ version: status.version ?? plistVersion(target), commit: status.merged ?? null, label: null, appName: basename(target) });
   adoptPrevious();
-  saveInstalled();
-  const target = join("/Applications", name);
-  moveApp(join(paths.ready, name), target);
-  recordInstalled({ version: status.version ?? plistVersion(target), commit: status.merged ?? null, label: null, appName: name });
+  pruneVersions();
   const branch = status.merged ? advanceForkBranch(status.merged) : "unchanged";
   await setup();
-  setStatus({ state: "installed", step: undefined, branch, installedAt: new Date().toISOString() });
+  setStatus({ state: "installed", step: undefined, installing: undefined, branch, installedAt: new Date().toISOString() });
   log(`installed ${status.version ?? ""} in ${target}`);
   run("open", [target], { allowFail: true });
 }
 
-/** Puts a saved version back in /Applications. The build it replaces is saved too, so the rollback can be undone. */
-function rollback() {
-  adoptPrevious();
-  const wanted = flags[0];
+function chooseRollback() {
+  const wanted = flags.find((flag) => !flag.startsWith("--"));
   if (wanted !== undefined && !VERSION_ID.test(wanted)) throw new StepFailed("rollback", "That version does not exist.");
   const chosen = wanted ? listVersions(dataDir).find((each) => each.id === wanted) : listVersions(dataDir)[0];
   if (!chosen) throw new StepFailed("rollback", "There is no saved version to put back.");
-  setStatus({ state: "installing", step: "rollback", startedAt: new Date().toISOString() }, true);
-  quitApp();
-  const source = join(paths.versions, chosen.id);
-  const holding = join(paths.updates, `rollback-${process.pid}`);
-  moveApp(source, holding);
-  saveInstalled();
-  const target = join("/Applications", chosen.appName);
-  moveApp(join(holding, chosen.appName), target);
-  rmSync(holding, { recursive: true, force: true });
+  return chosen;
+}
+
+/** Puts a saved version back in the Applications folder. The build it replaces is saved too, so the rollback can be
+ * undone. Like install, it finishes a rollback that was cut off. */
+function rollback({ resume = false } = {}) {
+  const chosen = resume ? rawStatus().rollback : chooseRollback();
+  if (!chosen?.appName || !VERSION_ID.test(chosen.id ?? "")) throw new StepFailed("rollback", "A rollback stopped before it finished, and the version it was putting back is not recorded. Roll back again in Settings.");
+  setStatus({ state: "installing", installing: "rollback", rollback: chosen, step: "rollback", ...(resume ? {} : { startedAt: new Date().toISOString() }) }, !resume);
+  const saved = join(paths.versions, chosen.id, chosen.appName);
+  const target = join(APPLICATIONS, chosen.appName);
+  if (existsSync(saved)) {
+    quitApp();
+    saveInstalled();
+    moveApp(saved, target);
+  } else if (!existsSync(target)) {
+    throw new StepFailed("rollback", `Version ${chosen.version} is no longer saved and is not installed. Roll back to another version.`);
+  }
+  log(`version ${chosen.version} is in ${target}`);
   recordInstalled({ version: chosen.version, commit: chosen.commit, label: chosen.label, appName: chosen.appName });
-  setStatus({ state: "installed", step: undefined, message: `Version ${chosen.version} is back.`, version: chosen.version, installedAt: new Date().toISOString() });
+  pruneVersions();
+  setStatus({ state: "installed", step: undefined, installing: undefined, rollback: undefined, message: `Version ${chosen.version} is back.`, version: chosen.version, installedAt: new Date().toISOString() });
   log(`rolled back to ${chosen.version} (${chosen.id})`);
   run("open", [target], { allowFail: true });
+}
+
+/** Finishes an install or a rollback that a quit, a crash or a restart cut off. It never prepares. */
+async function resume() {
+  const status = rawStatus();
+  if (status.state !== "installing") return log("nothing to finish");
+  const kind = status.installing === "rollback" || status.step === "rollback" ? "rollback" : "install";
+  log(`finishing the ${kind} that stopped at ${status.step ?? "its start"}`);
+  return kind === "rollback" ? rollback({ resume: true }) : install({ resume: true });
+}
+
+const CUT_OFF = "An install was cut off before it finished.";
+
+/** Holding the lock, a status still "installing" means that run was cut off. A check finishes it, outside the app. The
+ * nightly check leaves a running app alone: the person finishes it with Check for updates. launchd names the job in
+ * XPC_SERVICE_NAME. */
+async function finishInterrupted() {
+  if (rawStatus().state !== "installing") return false;
+  if (process.env.XPC_SERVICE_NAME === NIGHTLY_LABEL && appPids().length) {
+    log(`${CUT_OFF} The app is open, so the nightly check leaves it. Click Check for updates to finish it: the app quits and the new build opens.`);
+    setStatus({ notice: `${CUT_OFF} Click Check for updates to finish it: the app quits and the new build opens.` });
+    return true;
+  }
+  if (needsHandOff("resume", [], process.env, process.platform)) handOff("resume", []);
+  else await resume();
+  return true;
+}
+
+/** Prepare and build never start the end of a cut-off install, and never run over one. */
+function refuseOverCutOffInstall() {
+  if (rawStatus().state !== "installing") return false;
+  log(`${CUT_OFF} Check for updates finishes it; prepare or build after that.`);
+  setStatus({ notice: `${CUT_OFF} Click Check for updates to finish it first, then try again.` });
+  return true;
+}
+
+/** Starts `next` as a one-shot launchd job and returns: the job runs in its own coalition, so the app's quit or a force
+ * quit of the app cannot stop it. Run while holding the lock as "handoff"; the job waits for this process to exit. */
+function handOff(next, nextFlags) {
+  const domain = `gui/${process.getuid()}`;
+  const plist = join(paths.updates, "run.plist");
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG, OMB_DATA_DIR: dataDir, OMB_FORK_APPLICATIONS: process.env.OMB_FORK_APPLICATIONS };
+  writeFileSync(plist, runJobPlist({ node: process.execPath, script: SCRIPT, args: [next, ...nextFlags], cwd: SCRIPT_ROOT, env, log: paths.log }));
+  run("launchctl", ["bootout", `${domain}/${RUN_LABEL}`], { capture: true, allowFail: true });
+  const bootstrap = () => run("launchctl", ["bootstrap", domain, plist], { capture: true, allowFail: true }).code === 0;
+  if (!bootstrap() && !(spawnSync("sleep", ["1"]) && bootstrap())) {
+    log(`launchd refused the ${next} job`);
+    setStatus({ notice: `Could not start the ${next} outside the app. Quit the app, then run node scripts/fork-update.mjs ${next === "resume" ? "resume" : next} --here in Terminal.` });
+    process.exitCode = 1;
+    return;
+  }
+  log(`handed ${next} to launchd (${RUN_LABEL}): quitting the app cannot stop it`);
+}
+
+/** The job removes itself. AbandonProcessGroup keeps this shell alive after the script exits. It boots out the label
+ * only while launchd shows no process for it or this one, so a newer job started meanwhile stays. */
+function removeRunJob() {
+  const target = `gui/${process.getuid()}/${RUN_LABEL}`;
+  const command = `p=$(launchctl print ${target} 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'); if [ -z "$p" ] || [ "$p" = ${process.pid} ]; then launchctl bootout ${target}; fi`;
+  spawn("/bin/sh", ["-c", command], { detached: true, stdio: "ignore" }).unref();
 }
 
 async function setup() {
   adoptPrevious();
   updateForkSettings({ updates: { repo: SCRIPT_ROOT } }, dataDir);
-  const nightly = await syncNightlyJob(dataDir);
-  log(`fork source: ${SCRIPT_ROOT}; nightly job: ${nightly}`);
+  const job = await syncNightlyJob(dataDir);
+  log(`fork source: ${SCRIPT_ROOT}; nightly check: ${job}`);
 }
 
-const [action = "status", ...flags] = process.argv.slice(2);
+const { action, flags } = scriptAction(process.argv.slice(2));
 const actions = {
-  prepare: () => prepare({ nightly: flags.includes("--nightly") }),
+  check,
+  [PREPARE_ACTION]: prepare,
   build: buildCurrent,
-  install,
-  rollback,
+  install: () => (rawStatus().state === "installing" ? resume() : install()),
+  rollback: () => rollback(),
+  resume,
   setup,
   status: () => console.log(JSON.stringify(readUpdateStatus(dataDir), null, 2)),
   versions: () => console.log(JSON.stringify({ installed: readInstalled(dataDir), versions: listVersions(dataDir) }, null, 2)),
@@ -537,15 +783,20 @@ if (!actions[action]) {
   process.exit(2);
 }
 const quiet = action === "status" || action === "versions";
-if (!quiet && action !== "setup") acquireLock();
+const handing = needsHandOff(action, flags, process.env, process.platform);
+if (!quiet && action !== "setup") acquireLock(handing ? "handoff" : action);
 if (!process.stdout.isTTY && !quiet) log(`fork-update ${action} ${flags.join(" ")}`.trim());
 else if (!quiet) console.log(`Progress: ${paths.log}`);
 try {
-  await actions[action]();
+  if (handing) handOff(action, flags);
+  else await actions[action]();
 } catch (error) {
   const step = error instanceof StepFailed ? error.step : action;
   const extra = error instanceof StepFailed ? error.extra : {};
   log(`failed at ${step}: ${error instanceof Error ? error.message : String(error)}`);
-  setStatus({ state: "failed", step, message: error instanceof Error ? error.message : String(error), finishedAt: new Date().toISOString(), ...extra });
+  setStatus({ state: "failed", step, installing: undefined, message: error instanceof Error ? error.message : String(error), finishedAt: new Date().toISOString(), ...extra });
   process.exitCode = 1;
+  reopenAfterFailure();
+} finally {
+  if (process.env[RUN_JOB_ENV] === RUN_LABEL) removeRunJob();
 }

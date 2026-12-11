@@ -46,7 +46,9 @@ describe("the fork's Settings routes on the desktop app's server", () => {
 
     expect((await asApp("POST", "/api/fork/hosts", { host: "us.i.posthog.com", allow: true })).status).toBe(409);
     expect((await asApp("POST", "/api/fork/hosts", { host: "mcp.mycompany.dev", allow: true })).body.settings.egress.allowed).toEqual(["mcp.mycompany.dev"]);
+    expect((await asApp("POST", "/api/fork/update/check")).status).toBe(409);
     expect((await asApp("POST", "/api/fork/update/prepare")).status).toBe(409);
+    expect((await asApp("GET", "/api/fork/update")).body).toEqual({ update: { state: "idle" } });
   });
 
   it("keeps serving the app with the guard blocking unknown hosts", async () => {

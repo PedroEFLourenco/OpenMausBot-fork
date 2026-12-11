@@ -43,7 +43,7 @@ export function defaultForkSettings() {
   return {
     version: 1,
     egress: { mode: "auto", blockFrom: null, allowed: [] },
-    updates: { nightly: true, fixConflicts: true, repo: null },
+    updates: { nightlyCheck: true, fixConflicts: true, repo: null },
   };
 }
 
@@ -65,7 +65,8 @@ export function normalizeForkSettings(raw) {
       allowed: cleanHosts(egress.allowed),
     },
     updates: {
-      nightly: typeof updates.nightly === "boolean" ? updates.nightly : base.updates.nightly,
+      nightlyCheck: typeof updates.nightlyCheck === "boolean" ? updates.nightlyCheck
+        : typeof updates.nightly === "boolean" ? updates.nightly : base.updates.nightlyCheck,
       fixConflicts: typeof updates.fixConflicts === "boolean" ? updates.fixConflicts : base.updates.fixConflicts,
       repo: typeof updates.repo === "string" && updates.repo.trim() ? updates.repo : null,
     },

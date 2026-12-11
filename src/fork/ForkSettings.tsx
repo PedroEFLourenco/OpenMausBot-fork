@@ -9,6 +9,7 @@ import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/Se
 import { Select } from "@/components/Select";
 import { api } from "@/state/api";
 import { TransferSettings } from "./TransferSettings";
+import { announceForkUpdate } from "./update-item";
 import { waitingForStart, type StartedFrom } from "./update-wait";
 
 interface ForkView {
@@ -35,13 +36,16 @@ const STATE_LABEL: Record<ForkUpdateStatus["state"], string> = {
   idle: "No update checked yet.",
   running: "Preparing an update…",
   current: "Up to date with the official source.",
+  available: "An official update is ready to be prepared.",
   ready: "An update is built and ready to install.",
-  review: "An earlier update stopped at new hosts. Check for updates again: new hosts are now held blocked.",
+  review: "An earlier update stopped at new hosts. Prepare it again: new hosts are now held blocked.",
   conflict: "The update has conflicts that were not fixed.",
   failed: "The last update attempt failed. See the log.",
   installing: "Installing…",
   installed: "The update is installed.",
 };
+
+const PREPARABLE = new Set<ForkUpdateStatus["state"]>(["available", "review", "conflict", "failed"]);
 
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 const short = (commit: string | null | undefined) => (commit ? commit.slice(0, 9) : "");
@@ -77,6 +81,7 @@ export function ForkSettings() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (view) announceForkUpdate(view.update.state); }, [view]);
   const busy = view?.update.state === "running" || view?.update.state === "installing" || waitingForStart(startedFrom, view?.update.updatedAt, Date.now());
   useEffect(() => {
     if (!busy) return;
@@ -105,23 +110,30 @@ export function ForkSettings() {
     void send(path, "POST", body);
   };
   const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
+    update.state === "available" && update.behind && `${update.behind} new official ${update.behind === 1 ? "commit" : "commits"}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
     (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
-    update.finishedAt && `Finished ${when(update.finishedAt)}.`].filter(Boolean).join(" ");
+    update.finishedAt && `Finished ${when(update.finishedAt)}.`, update.checkedAt && `Checked ${when(update.checkedAt)}.`,
+    update.notice].filter(Boolean).join(" ");
 
   return <>
     <SettingsGroup label="Updates" block="fork-updates" footnote={error ?? undefined}
-      description="This build comes from your fork. Updating merges the official source into it, keeps your privacy and token changes, checks them, and builds the app. Nothing installs until you click Install.">
+      description="This build comes from your fork. Check for updates only looks at the official source. Prepare update merges it into your fork, keeps your privacy and token changes, runs the checks and builds the app, with Claude Code if conflict fixing is on. Nothing installs until you click Install and restart.">
       <SettingsRows>
         <SettingRow title="Official updates" subtitle={updateLine}>
           {update.state === "ready"
             ? <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/install")}>Install and restart</button>
-            : <button type="button" className="ui-button" disabled={busy} onClick={() => startUpdate("/api/fork/update/prepare")}>{busy ? "Working…" : "Check for updates"}</button>}
+            : busy
+              ? <button type="button" className="ui-button" disabled>Working…</button>
+              : <>
+                <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/check")}>Check for updates</button>
+                {PREPARABLE.has(update.state) && <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/prepare")}>Prepare update</button>}
+              </>}
         </SettingRow>
         {(update.conflicts?.length ?? 0) > 0 && <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>}
-        <SettingRow title="Prepare updates every night" subtitle="At 03:30 the updater checks the official source and builds an update. It installs only when you click Install.">
-          <Switch checked={settings.updates.nightly} aria-label="Prepare updates every night"
-            onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightly: !settings.updates.nightly } })} />
+        <SettingRow title="Check for updates every night" subtitle="At 03:30 the updater looks at the official source and tells you here and in the sidebar when an update is ready to be prepared. It never prepares or installs one.">
+          <Switch checked={settings.updates.nightlyCheck} aria-label="Check for updates every night"
+            onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightlyCheck: !settings.updates.nightlyCheck } })} />
         </SettingRow>
         <SettingRow title="Fix conflicts with Claude Code" subtitle="When the official source conflicts with your changes, Claude Code on this Mac resolves them under the fork's rules. Every check must pass before a build is offered.">
           <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with Claude Code"

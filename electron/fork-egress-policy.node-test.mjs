@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { defaultForkSettings, effectiveEgressMode, forkPaths, normalizeForkSettings, readForkSettings, startLoggingPeriod, updateForkSettings, writeForkSettings } from "./fork-build.mjs";
 import { APPROVED_HOSTS, createEgressPolicy, decideHost, isBlockedHost, isLocalHost, readEgressLog } from "./fork-egress-policy.mjs";
-import { nightlyPlist, readUpdateStatus, startUpdateAction, syncNightlyJob } from "./fork-update-control.mjs";
+import { checkOutcome, nightlyPlist, PREPARE_ACTION, readUpdateStatus, scriptAction, startUpdateAction, syncNightlyJob } from "./fork-update-control.mjs";
 import { isAppPage } from "./fork-egress-guard.mjs";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-fork-"));
@@ -64,10 +65,25 @@ test("reads only checked settings, and a patch keeps the rest", () => {
     { ...defaultForkSettings(), egress: { mode: "auto", blockFrom: null, allowed: ["b.example.com"] } });
   const dir = scratch();
   try {
-    writeForkSettings({ ...defaultForkSettings(), updates: { nightly: false, fixConflicts: true, repo: "/src/fork" } }, dir);
+    writeForkSettings({ ...defaultForkSettings(), updates: { nightlyCheck: false, fixConflicts: true, repo: "/src/fork" } }, dir);
     const next = updateForkSettings({ egress: { mode: "block" } }, dir);
     assert.equal(next.egress.mode, "block");
-    assert.deepEqual(next.updates, { nightly: false, fixConflicts: true, repo: "/src/fork" });
+    assert.deepEqual(next.updates, { nightlyCheck: false, fixConflicts: true, repo: "/src/fork" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fork.json saved with the old nightly switch keeps its choice as a nightly check, and drops the old key", () => {
+  assert.equal(normalizeForkSettings({ updates: { nightly: true } }).updates.nightlyCheck, true);
+  assert.equal(normalizeForkSettings({ updates: { nightly: false } }).updates.nightlyCheck, false);
+  assert.equal(normalizeForkSettings({ updates: { nightly: true, nightlyCheck: false } }).updates.nightlyCheck, false);
+  const dir = scratch();
+  try {
+    writeFileSync(forkPaths(dir).settings, JSON.stringify({ version: 1, updates: { nightly: true, fixConflicts: true, repo: "/src/fork" } }));
+    updateForkSettings({ egress: { mode: "log" } }, dir);
+    const stored = JSON.parse(readFileSync(forkPaths(dir).settings, "utf8"));
+    assert.deepEqual(stored.updates, { nightlyCheck: true, fixConflicts: true, repo: "/src/fork" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -104,7 +120,7 @@ test("only the app's own pages have unknown hosts blocked in the desktop session
   assert.equal(isAppPage("https://accounts.google.com/signin"), false);
 });
 
-test("the nightly job runs prepare from a login shell, and follows the setting", async () => {
+test("the nightly job only checks, from a login shell, and follows the setting", async () => {
   const dir = scratch();
   const home = scratch();
   const calls = [];
@@ -113,14 +129,15 @@ test("the nightly job runs prepare from a login shell, and follows the setting",
     assert.match(plist, /<string>\/bin\/zsh<\/string><string>-lc<\/string>/);
     assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
     assert.match(plist, /cd '\/src\/my fork'/);
-    assert.match(plist, /fork-update\.mjs prepare --nightly/);
+    assert.match(plist, /fork-update\.mjs check<\/string>/);
+    assert.doesNotMatch(plist, /prepare/);
     const run = (command, args) => calls.push([command, ...args]);
     const path = async () => "/opt/homebrew/bin:/usr/bin:/bin";
     assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "off", "no source folder yet");
     updateForkSettings({ updates: { repo: "/src/fork" } }, dir);
     assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "installed");
     assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "on");
-    updateForkSettings({ updates: { nightly: false } }, dir);
+    updateForkSettings({ updates: { nightlyCheck: false } }, dir);
     assert.equal(await syncNightlyJob(dir, { home, platform: "darwin", run, path }), "removed");
     assert.equal(existsSync(join(home, "Library", "LaunchAgents", "com.openmausbot.fork-update.plist")), false);
     assert.ok(calls.some((call) => call[0] === "launchctl" && call[1] === "bootstrap"));
@@ -129,6 +146,61 @@ test("the nightly job runs prepare from a login shell, and follows the setting",
     rmSync(dir, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("prepare from an older build's button or launchd job only checks; only prepare-update prepares", () => {
+  assert.deepEqual(scriptAction(["prepare", "--nightly"]), { action: "check", flags: [] });
+  assert.deepEqual(scriptAction(["prepare"]), { action: "check", flags: [] });
+  assert.deepEqual(scriptAction([PREPARE_ACTION]), { action: "prepare-update", flags: [] });
+  assert.deepEqual(scriptAction(["rollback", "v1"]), { action: "rollback", flags: ["v1"] });
+  assert.deepEqual(scriptAction([]), { action: "status", flags: [] });
+});
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SKIPPED = new Set(["node_modules", "dist", "release", "out", ".git", "vendor"]);
+
+function sourceFiles(dir) {
+  return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return SKIPPED.has(entry.name) ? [] : sourceFiles(path);
+    return /\.(c|m)?(j|t)sx?$/.test(entry.name) && !/\.(node-)?test\.|\.d\.mts$/.test(entry.name) ? [path] : [];
+  });
+}
+
+test("only the Prepare update route and pnpm fork:update name the verb that prepares", () => {
+  const files = ["src", "server", "electron", "scripts", "shared"].filter((dir) => existsSync(join(ROOT, dir))).flatMap(sourceFiles);
+  const read = (file) => readFileSync(join(ROOT, file), "utf8");
+  const within = (pattern) => files.filter((file) => pattern.test(read(file))).sort();
+
+  assert.deepEqual(within(/\bPREPARE_ACTION\b|prepare-update/), ["electron/fork-update-control.mjs", "scripts/fork-update.mjs", "server/routes/fork.ts"]);
+  assert.deepEqual(within(/\bstartUpdateAction\(/), ["electron/fork-update-control.mjs", "server/routes/fork.ts"]);
+  assert.equal(JSON.parse(read("package.json")).scripts["fork:update"], "node scripts/fork-update.mjs prepare-update");
+  assert.match(read("src/components/SidebarProfileMenu.tsx"), /useForkUpdateItem\(useUpdateItem\(\)/, "the sidebar tells of a found update");
+});
+
+const found = (patch = {}) => ({ upstream: "u2", upstreamSubject: "Official change", behind: 3, checkedAt: "2026-12-11T03:30:00Z", pendingMove: false, ...patch });
+
+test("a check says available or current, and keeps a result the person has not acted on", () => {
+  assert.deepEqual(checkOutcome({ state: "idle" }, found()),
+    { patch: { state: "available", upstream: "u2", upstreamSubject: "Official change", behind: 3, checkedAt: "2026-12-11T03:30:00Z" }, replace: true });
+  assert.equal(checkOutcome({ state: "available", upstream: "u1" }, found({ behind: 0 })).patch.state, "current");
+  assert.deepEqual(checkOutcome({ state: "ready", upstream: "u1" }, found()), { patch: { checkedAt: "2026-12-11T03:30:00Z" }, replace: false });
+  for (const state of ["conflict", "failed", "review"]) {
+    assert.equal(checkOutcome({ state, upstream: "u2" }, found()).replace, false, `${state} on the same upstream stays`);
+    assert.equal(checkOutcome({ state, upstream: "u1" }, found()).patch.state, "available", `${state} on an older upstream gives way`);
+  }
+});
+
+test("a check after an install whose branch move is pending says current, and how to finish the move", () => {
+  const { patch } = checkOutcome({ state: "installed" }, found({ pendingMove: true }));
+  assert.equal(patch.state, "current");
+  assert.equal(patch.behind, 0);
+  assert.match(patch.notice, /git merge --ff-only fork\/update/);
+});
+
+test("a failed check keeps the status and names the step that failed", () => {
+  assert.deepEqual(checkOutcome({ state: "ready" }, { failedStep: "fetch" }), { patch: { notice: "The last check could not fetch the official source. See the log." }, replace: false });
+  assert.match(checkOutcome({ state: "ready" }, { failedStep: "compare" }).patch.notice, /could not compare the official source with fork\/main/);
 });
 
 test("a running status whose process is gone reads as failed", () => {
@@ -164,14 +236,15 @@ test("an update started from an app opened in the Dock runs the script in the so
     process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
     Object.assign(process.env, server, { FORK_UPDATE_FIXTURE_KEPT: "kept" });
     try {
-      assert.deepEqual(await startUpdateAction(dir, "prepare", undefined, { path: async () => `${dirname(process.execPath)}:/usr/bin:/bin` }), { started: true });
+      assert.equal((await startUpdateAction(dir, "prepare", undefined)).started, false, "the old verb starts nothing");
+      assert.deepEqual(await startUpdateAction(dir, PREPARE_ACTION, undefined, { path: async () => `${dirname(process.execPath)}:/usr/bin:/bin` }), { started: true });
     } finally {
       process.env.PATH = bare;
       for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
     const ran = join(repo, "ran.txt");
     for (let i = 0; i < 100 && !existsSync(ran); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(readFileSync(ran, "utf8"), "prepare");
+    assert.equal(readFileSync(ran, "utf8"), "prepare-update");
     const seen = JSON.parse(readFileSync(join(repo, "env.json"), "utf8"));
     assert.equal(seen.OMB_DATA_DIR, dir);
     assert.equal(seen.FORK_UPDATE_FIXTURE_KEPT, "kept");

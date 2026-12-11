@@ -5,8 +5,9 @@ export type EgressMode = "off" | "log" | "auto" | "block";
 export interface ForkSettings {
   version: 1;
   egress: { mode: EgressMode; blockFrom: string | null; allowed: string[] };
-  /** `repo`: the fork's source checkout, which scripts/fork-update.mjs builds from. */
-  updates: { nightly: boolean; fixConflicts: boolean; repo: string | null };
+  /** `nightlyCheck`: the 03:30 job looks for an official update; it never prepares one. A fork.json written before it
+   * has `nightly`, read as this switch. `repo`: the fork's source checkout, which scripts/fork-update.mjs builds from. */
+  updates: { nightlyCheck: boolean; fixConflicts: boolean; repo: string | null };
 }
 
 export interface ForkSettingsPatch {

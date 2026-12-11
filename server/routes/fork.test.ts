@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readForkSettings } from "../../electron/fork-build.mjs";
+import { forkPaths, readForkSettings } from "../../electron/fork-build.mjs";
+import { startUpdateAction, syncNightlyJob } from "../../electron/fork-update-control.mjs";
 import type { RequestAuth } from "../request-auth.ts";
 import { createForkRoutes } from "./fork.ts";
 import { PASS, type RouteContext } from "./table.ts";
@@ -13,6 +14,11 @@ vi.mock("../../electron/fork-egress-policy.mjs", async (original) => ({
   ...(await original<object>()),
   HELD_HOSTS: [{ host: "relay1.openmausbot.com", heldAt: "2026-11-26", upstream: "448582770" }],
 }));
+
+vi.mock("../../electron/fork-update-control.mjs", async (original) => {
+  const real = await original<typeof import("../../electron/fork-update-control.mjs")>();
+  return { ...real, syncNightlyJob: vi.fn(async () => "off"), startUpdateAction: vi.fn(real.startUpdateAction) };
+});
 
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin"] };
 const botShell: RequestAuth = { kind: "loopback", scopes: [], trust: "service" };
@@ -57,6 +63,13 @@ describe("fork routes", () => {
     expect(readForkSettings(dir).updates.repo).toBeNull();
   });
 
+  it("turn the nightly check on and off, and refuse the old nightly switch", async () => {
+    expect((await call("/api/fork/settings", "PUT", { updates: { nightlyCheck: false } }))?.body.settings.updates.nightlyCheck).toBe(false);
+    expect(syncNightlyJob).toHaveBeenCalledWith(dir);
+    expect((await call("/api/fork/settings", "PUT", { updates: { nightly: true } }))?.status).toBe(400);
+    expect(readForkSettings(dir).updates.nightlyCheck).toBe(false);
+  });
+
   it("approve and remove a host, but never one on the block list", async () => {
     expect((await call("/api/fork/hosts", "POST", { host: "MCP.MyCompany.dev", allow: true }))?.status).toBe(200);
     expect(readForkSettings(dir).egress.allowed).toEqual(["mcp.mycompany.dev"]);
@@ -74,9 +87,30 @@ describe("fork routes", () => {
 
   it("install only a prepared update, and start nothing without the source folder", async () => {
     expect((await call("/api/fork/update/install", "POST"))?.status).toBe(409);
-    const prepare = await call("/api/fork/update/prepare", "POST");
-    expect(prepare?.status).toBe(409);
-    expect(prepare?.body.error).toMatch(/source folder is not set/);
+    for (const action of ["check", "prepare"]) {
+      const started = await call(`/api/fork/update/${action}`, "POST");
+      expect(started?.status).toBe(409);
+      expect(started?.body.error).toMatch(/source folder is not set/);
+    }
+  });
+
+  it("send the verb that prepares only for Prepare update", async () => {
+    vi.mocked(startUpdateAction).mockClear();
+    await call("/api/fork/update/check", "POST");
+    await call("/api/fork/update/prepare", "POST");
+    expect((await call("/api/fork/update/prepare-update", "POST"))?.status).toBe(404);
+    expect((await call("/api/fork/update/toString", "POST"))?.status).toBe(404);
+    expect(vi.mocked(startUpdateAction).mock.calls.map((each) => each[1])).toEqual(["check", "prepare-update"]);
+  });
+
+  it("show the updater's status alone, and start no check or prepare while one runs", async () => {
+    expect((await call("/api/fork/update", "GET"))?.body).toEqual({ update: { state: "idle" } });
+    expect((await call("/api/fork/update", "GET", undefined, botShell))?.status).toBe(403);
+    mkdirSync(forkPaths(dir).updates, { recursive: true });
+    writeFileSync(forkPaths(dir).status, JSON.stringify({ state: "running", pid: process.pid }));
+    for (const action of ["check", "prepare"]) expect((await call(`/api/fork/update/${action}`, "POST"))?.body.error).toBe("An update is already running.");
+    writeFileSync(forkPaths(dir).status, JSON.stringify({ state: "available", behind: 3 }));
+    expect((await call("/api/fork/update", "GET"))?.body.update).toMatchObject({ state: "available", behind: 3 });
   });
 
   it("set a bot's routine model and effort only to what its engine offers", async () => {

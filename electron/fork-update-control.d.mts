@@ -1,18 +1,30 @@
 /** What scripts/fork-update.mjs last did, as written to fork-update/status.json. */
 export interface ForkUpdateStatus {
-  state: "idle" | "running" | "current" | "ready" | "review" | "conflict" | "failed" | "installing" | "installed";
+  /** `available`: a check found official changes that fork/main lacks; nothing is merged or built until the person
+   * prepares the update. */
+  state: "idle" | "running" | "current" | "available" | "ready" | "review" | "conflict" | "failed" | "installing" | "installed";
   step?: string;
   message?: string;
   startedAt?: string;
   /** When the updater last wrote this status. */
   updatedAt?: string;
   finishedAt?: string;
+  /** When a check last fetched the official source. */
+  checkedAt?: string;
+  /** Why the last check or a refused action did not run, or what the person still has to do; the next action clears it. */
+  notice?: string;
+  /** How many official commits fork/main lacks, as the last check counted them. */
+  behind?: number;
   upstream?: string;
   upstreamSubject?: string;
   merged?: string;
   version?: string;
   appPath?: string;
   conflicts?: string[];
+  /** While state is "installing": which action runs, so a later run can finish it if it was cut off. */
+  installing?: "install" | "rollback";
+  /** The saved version a rollback puts back, recorded before it starts. */
+  rollback?: ForkVersion;
   /** Hosts this update started to name, now held blocked. */
   heldHosts?: string[];
   fixedByClaude?: boolean;
@@ -21,10 +33,22 @@ export interface ForkUpdateStatus {
 export const NIGHTLY_LABEL: string;
 export const NIGHTLY_HOUR: number;
 export const NIGHTLY_MINUTE: number;
+export const SCHEDULED_ACTION: "check";
+export const PREPARE_ACTION: "prepare-update";
+export const RUN_LABEL: string;
+export const RUN_JOB_ENV: string;
+export function needsHandOff(action: string, flags: string[], env: Record<string, string | undefined>, platform: NodeJS.Platform): boolean;
+export function runJobPlist(job: { node: string; script: string; args: string[]; cwd: string; env: Record<string, string | undefined>; log: string }): string;
+export type UpdateAction = "check" | "prepare-update" | "install" | "rollback";
 export function nightlyPlistPath(home?: string): string;
 export function updateCommand(repo: string, action: string, dataDir: string): string;
 export function nightlyPlist(repo: string, dataDir: string, shellPath?: string): string;
 export function syncNightlyJob(dataDir: string, options?: { home?: string; platform?: NodeJS.Platform; run?: (command: string, args: string[]) => unknown; path?: () => Promise<string | undefined> }): Promise<"unsupported" | "off" | "removed" | "on" | "installed">;
+export function scriptAction(argv: string[]): { action: string; flags: string[] };
+export type CheckFound =
+  | { upstream: string; upstreamSubject: string; behind: number; checkedAt: string; pendingMove: boolean }
+  | { failedStep: string };
+export function checkOutcome(last: ForkUpdateStatus, found: CheckFound): { patch: Partial<ForkUpdateStatus>; replace: boolean };
 export function readUpdateStatus(dataDir: string): ForkUpdateStatus;
 export function readUpdateLog(dataDir: string, maxBytes?: number): string;
 /** An earlier build kept for a rollback. */
@@ -50,6 +74,7 @@ export interface InstalledBuild {
 export const KEPT_VERSIONS: number;
 export const VERSION_ID: RegExp;
 export function listVersions(dataDir: string): ForkVersion[];
+export function brokenVersions(dataDir: string): string[];
 export function readInstalled(dataDir: string): InstalledBuild | null;
 /** The person's shell PATH (`path`) reaches the script: an app opened from the Dock has launchd's bare one. */
-export function startUpdateAction(dataDir: string, action: "prepare" | "install" | "rollback", versionId?: string, options?: { path?: () => Promise<string | undefined> }): Promise<{ started: boolean; error?: string }>;
+export function startUpdateAction(dataDir: string, action: UpdateAction, versionId?: string, options?: { path?: () => Promise<string | undefined> }): Promise<{ started: boolean; error?: string }>;

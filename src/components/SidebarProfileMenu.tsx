@@ -58,6 +58,7 @@ import type { CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import { activeLocale, t } from "@/lib/i18n";
 import { FEEDBACK_URL, HELP_CENTER_URL, RELEASES_URL, appVersion, openExternalLink } from "@/lib/app-links";
 import { pageIsThisComputer } from "@/lib/companion-bridge";
+import { useForkUpdateItem } from "@/fork/update-item";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { shortcutLabel } from "./ShortcutHint";
 import { useAnnouncements } from "./announcements/use-announcements";
@@ -154,7 +155,7 @@ export function updateNoteworthy(phase: UpdatePhase, pending = false): boolean {
   return pending || (phase !== "idle" && phase !== "up-to-date" && phase !== "checking");
 }
 
-interface UpdateEntry {
+export interface UpdateEntry {
   item: SidebarMenuItem;
   phase: UpdatePhase;
   pending: boolean;
@@ -549,7 +550,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const phoneState = usePhonePlaceState(menuOpen);
   const place = useSettingsPlace();
   const summary = useAccountSummary();
-  const desktopUpdate = useUpdateItem();
+  const desktopUpdate = useForkUpdateItem(useUpdateItem(), menuOpen);
   const serverUpdate = useServerUpdateItem(!window.ogb?.updater);
   const here = pageIsThisComputer();
   const openComputer = window.ogb?.rail?.openComputer;
