@@ -232,6 +232,7 @@
   "updater.install",
   "updater.onState",
   "updater.seen",
+  "updater.setAutomatic",
   "updatesConsent",
   "updatesConsent.choose",
   "updatesConsent.state",

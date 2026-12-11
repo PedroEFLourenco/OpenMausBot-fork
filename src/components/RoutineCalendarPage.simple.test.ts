@@ -39,7 +39,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 }));
 
 const { initialState } = await import("@/state/store");
-const { EventDetails, EventEditor, RoutineEditor } = await import("./RoutineCalendarPage");
+const { EventDetails, EventEditor, RoutineEditor, QuickComposer } = await import("./RoutineCalendarPage");
 const { TriggersPage: RoutinesPage } = await import("./TriggersPage");
 const { scheduleLabel } = await import("@/lib/schedule-label");
 
@@ -214,6 +214,7 @@ describe("Automations page", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html).toContain("Your bots can do things on their own.");
     expect(html).toContain("Try: every morning, summarize my inbox");
+    expect(html.match(/>New<\/button>/g), "the empty list's own New is the only one").toHaveLength(1);
     click(buttons(page()).get("Try: every morning, summarize my inbox"));
     expect(page().find(named("NewAutomation"))!.props.initialText).toBe("every morning, summarize my inbox");
   });
@@ -341,8 +342,8 @@ describe("routine editor", () => {
     };
     fixture.values = [];
     let tree = capture(() => EventEditor(props));
-    const toggle = () => tree.find((node) => node.type === "input" && node.props["aria-label"] === "Remember the last run")!;
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Remember the last run")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
     tree = capture(() => EventEditor(props));
     expect(toggle().props.checked).toBe(true);
     click(buttons(tree).get("Save"));
@@ -354,11 +355,97 @@ describe("routine editor", () => {
     fixture.values = [];
     const on = { ...props, seed: { ...props.seed, routine: { ...routine, continuity: true } } };
     tree = capture(() => EventEditor(on));
-    (toggle().props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    (toggle().props.onChange as (checked: boolean) => void)(false);
     tree = capture(() => EventEditor(on));
     click(buttons(tree).get("Save"));
     const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
     expect(JSON.parse(off.body)).toMatchObject({ continuity: false });
+  });
+
+  it("offers Keep one conversation per routine for a repeating routine, off unless the routine has it", () => {
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).toMatch(/<input type="checkbox" aria-label="Keep one conversation per routine"[^>]*checked[^>]*>/);
+    expect(editor(routine)).toContain("Each run continues in the same thread as the previous run instead of starting a new conversation");
+  });
+
+  it("hides the conversation switch for a new routine that runs once", () => {
+    expect(editor()).not.toContain("Keep one conversation per routine");
+  });
+
+  it.each([
+    { type: "once", at: Date.now() + 3_600_000 },
+    { type: "limit_reset", engine: "test", repeat: "once", at: null },
+    { type: "limit_reset", engine: "test", repeat: "every_reset", at: null },
+  ] as const)("omits the hidden conversation setting when editing a $type routine", (schedule) => {
+    const saved: Routine = { ...routine, schedule, ...(schedule.type === "once" ? { sameConversation: true } : {}) };
+    expect(editor(saved)).not.toContain("Keep one conversation per routine");
+    fixture.values = [];
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: saved }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).not.toHaveProperty("sameConversation");
+  });
+
+  it("clears the stored conversation setting when switching to a limit reset", () => {
+    fixture.advanced = true;
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: { ...routine, sameConversation: true } }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => EventEditor(props));
+    const repeat = tree().find((node) => node.props["aria-label"] === "Repeat")!;
+    (repeat.props.onChange as (event: unknown) => void)({ target: { value: "limit_reset" } });
+    click(buttons(tree()).get("Save"));
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(init.body)).toMatchObject({ schedule: { type: "limit_reset" }, sameConversation: false });
+  });
+
+  it("offers the lent computer only where this server can lend one, and never with one conversation per routine", () => {
+    expect(editor(routine)).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: true } as AppState["config"] };
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="May use my lent computer"(?![^>]*checked)[^>]*>/);
+    expect(editor({ ...routine, sameConversation: true })).not.toContain("May use my lent computer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: false } as AppState["config"] };
+    // A routine that already has it keeps the box, so it can be turned off.
+    expect(editor({ ...routine, useLentComputer: true })).toMatch(/<input type="checkbox" aria-label="May use my lent computer"[^>]*checked[^>]*>/);
+  });
+
+  it("sends the lent computer opt-in only when the box is shown", () => {
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    click(buttons(capture(() => EventEditor(props))).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).not.toHaveProperty("useLentComputer");
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: true } as AppState["config"] };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "May use my lent computer")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    click(buttons(tree).get("Save"));
+    expect(JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body)).toMatchObject({ useLentComputer: true });
+  });
+
+  it("saves the Keep one conversation per routine switch with the routine", () => {
+    const props = {
+      seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine },
+      bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn(),
+    };
+    fixture.values = [];
+    let tree = capture(() => EventEditor(props));
+    const toggle = () => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Keep one conversation per routine")!;
+    (toggle().props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    expect(toggle().props.checked).toBe(true);
+    click(buttons(tree).get("Save"));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect(path).toBe(`/api/routines/${routine.id}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toMatchObject({ sameConversation: true });
+
+    fixture.values = [];
+    const on = { ...props, seed: { ...props.seed, routine: { ...routine, sameConversation: true } } };
+    tree = capture(() => EventEditor(on));
+    (toggle().props.onChange as (checked: boolean) => void)(false);
+    tree = capture(() => EventEditor(on));
+    click(buttons(tree).get("Save"));
+    const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(off.body)).toMatchObject({ sameConversation: false });
   });
 
   it("turns a one-time routine that already happened back on when it is saved with a new time, and leaves any other's switch alone", async () => {
@@ -377,11 +464,11 @@ describe("routine editor", () => {
     expect(await save({ ...routine, enabled: false })).not.toHaveProperty("enabled");
   });
 
-  it("shows a routine with no thread of its own reporting into the bot's main thread", () => {
+  it("shows a routine with no thread of its own reporting into the thread it last posted in", () => {
     fixture.advanced = true;
     const { resultsThreadId: _chosen, ...unchosen } = routine;
     const destination = (html: string) => html.slice(html.indexOf("Post results to")).match(/^[\s\S]*?<\/select>/)![0];
-    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">The bot&#x27;s main thread</option>');
+    expect(destination(editor(unchosen))).toContain('<option value="new" selected="">Same thread as last time</option>');
     expect(destination(editor(routine))).toContain('<option value="brief-thread" selected="">Morning briefs</option>');
   });
 
@@ -449,5 +536,107 @@ describe("a new routine's audience on a team's Cloud", () => {
     expect(form.line().team).toBeUndefined();
     expect(form.html()).not.toContain("data-routine-audience");
     expect(form.saved().resultsThreadId).toBeNull();
+  });
+});
+
+
+describe("routine model selection", () => {
+  const alternative = { instanceId: "test", model: "smaller", effort: "low" as const };
+  const seed = { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], name: "Fixture routine", description: "Summarize fixture text" };
+  const picker = (tree: Node[]) => tree.find(named("RoutineModelPicker"));
+  const choose = (tree: Node[], model: unknown) => (picker(tree)!.props.onChange as (value: unknown) => void)(model);
+  const savedBody = () => JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body);
+  const eventProps = (existing?: Routine) => ({ seed: { ...seed, routine: existing }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() });
+  const openMore = (tree: Node[]) => click(buttons(tree).get("More options"));
+
+  it("keeps the picker under More options in the simple editor and opens it for a saved override", () => {
+    const props = eventProps(); const tree = () => capture(() => EventEditor(props));
+    expect(picker(tree())).toBeUndefined();
+    openMore(tree());
+    expect(picker(tree())?.props.value).toBeNull();
+    fixture.values = [];
+    expect(picker(capture(() => EventEditor(eventProps({ ...routine, modelSelection: alternative }))))?.props.value).toEqual(alternative);
+    fixture.values = [];
+    fixture.advanced = true;
+    expect(picker(capture(() => EventEditor(eventProps())))?.props.value).toBeNull();
+  });
+
+  it("new routines follow the bot default unless a specific model is chosen", () => {
+    const props = eventProps(); const tree = () => capture(() => EventEditor(props));
+    openMore(tree());
+    expect(picker(tree())?.props.value).toBeNull();
+    click(buttons(tree()).get("Save"));
+    expect(savedBody()).not.toHaveProperty("modelSelection");
+    fixture.values = [];
+    openMore(tree());
+    choose(tree(), alternative);
+    click(buttons(tree()).get("Save"));
+    expect(savedBody().modelSelection).toEqual(alternative);
+  });
+
+  it("an existing selection is preserved without being rewritten and null explicitly clears it", () => {
+    const props = eventProps({ ...routine, modelSelection: alternative }); const tree = () => capture(() => EventEditor(props));
+    expect(picker(tree())?.props.value).toEqual(alternative);
+    click(buttons(tree()).get("Save"));
+    expect(savedBody()).not.toHaveProperty("modelSelection");
+    fixture.values = [];
+    choose(tree(), null);
+    click(buttons(tree()).get("Save"));
+    expect(savedBody().modelSelection).toBeNull();
+  });
+
+  it("limits this model picker to one-bot routines, excluding limit reset and room goals", () => {
+    fixture.advanced = true;
+    for (const existing of [
+      { ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "once", at: null } },
+      { ...routine, target: "room-goal" },
+      { ...routine, botIds: [bot.id, "other"] },
+    ] as Routine[]) {
+      fixture.values = [];
+      expect(picker(capture(() => EventEditor(eventProps(existing))))).toBeUndefined();
+    }
+  });
+
+  it("preserves a multi-bot routine's existing override when editing its name, even though the picker is hidden", () => {
+    const props = eventProps({ ...routine, botIds: [bot.id, "other"], modelSelection: alternative }); const tree = () => capture(() => EventEditor(props));
+    expect(picker(tree())).toBeUndefined();
+    const title = tree().find(node => node.type === "input" && node.props.value === routine.name)!;
+    (title.props.onChange as (event: unknown) => void)({ target: { value: "Renamed routine" } });
+    click(buttons(tree()).get("Save"));
+    expect(savedBody().name).toBe("Renamed routine");
+    expect(savedBody()).not.toHaveProperty("modelSelection");
+  });
+
+  it("clears the override only when saving a single-bot conversion to a limit reset, not when previewing and returning", () => {
+    fixture.advanced = true;
+    const props = eventProps({ ...routine, modelSelection: alternative }); const tree = () => capture(() => EventEditor(props));
+    const repeat = () => tree().find(node => node.props["aria-label"] === "Repeat")!;
+    const select = (value: string) => (repeat().props.onChange as (event: unknown) => void)({ target: { value } });
+    select("limit_reset");
+    expect(picker(tree())).toBeUndefined();
+    select("daily");
+    expect(picker(tree())?.props.value).toEqual(alternative);
+    select("limit_reset");
+    click(buttons(tree()).get("Save"));
+    expect(savedBody()).toMatchObject({ schedule: { type: "limit_reset" }, modelSelection: null });
+  });
+
+  it("does not save a changed model that cannot run on the selected cloud desktop", () => {
+    const props = eventProps({ ...routine, runOn: "cloud" }); const tree = () => capture(() => EventEditor(props));
+    choose(tree(), alternative);
+    click(buttons(tree()).get("Save"));
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(tree().some(node => textOf(node.props.children).includes("This model is not available on the selected cloud desktop"))).toBe(true);
+  });
+
+  it("leaves the model out of the quick composer, so its routines follow the bot default", () => {
+    const onMore = vi.fn();
+    const props = { seed, bots: [bot], onClose: vi.fn(), onMore, onSavedRoutine: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => QuickComposer(props));
+    expect(picker(tree())).toBeUndefined();
+    click(buttons(tree()).get("Choose repeating schedules and other options"));
+    expect(onMore.mock.calls[0]![0]).not.toHaveProperty("modelSelection");
+    click(buttons(tree()).get("Save"));
+    expect(savedBody()).not.toHaveProperty("modelSelection");
   });
 });

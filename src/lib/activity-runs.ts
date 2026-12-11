@@ -12,7 +12,8 @@ export type ActivityTranscriptItem =
 
 export type TranscriptItem =
   | ActivityTranscriptItem
-  | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] };
+  | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] }
+  | { kind: "files"; id: string; messages: Message[] };
 
 export function statusActivity(message: Message): { kind: "recovery" | "notice" | "stopped"; text: string } | null {
   const tool = message.kind === "activity" ? message.tool : undefined;
@@ -34,12 +35,18 @@ export function isStatusActivity(message: Message): boolean {
 export function isToolStep(message: Message): message is Message & { tool: NonNullable<Message["tool"]> } {
   const tool = message.tool;
   if (message.kind !== "activity" || !tool) return false;
-  if (message.comm || message.threadRef || message.relay || message.checkBack || message.dataResult || isStatusActivity(message)) return false;
+  if (message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || message.dataResult || isStatusActivity(message)) return false;
   return failedTurnCause(tool.name) === null;
 }
 
 function foldable(message: Message): boolean {
   return isToolStep(message) && message.tool.ok === true;
+}
+
+function isFilesOnly(message: Message): boolean {
+  return message.role === "bot" && message.kind === "text" && !message.text?.trim() && Boolean(message.attachments?.length)
+    && message.attachments!.every((attachment) => attachment.kind !== "audio")
+    && !message.media && !message.publishedPage && !message.template && !message.automation && !message.relay && !message.inbox && !message.setupOffer && !message.savedSteps;
 }
 
 type TurnFold = Extract<TranscriptItem, { kind: "turn" }>;
@@ -101,9 +108,25 @@ function settledTurnFolds(messages: Message[], folded: (message: Message, turnId
   return { byAnchorId, hiddenIds };
 }
 
+/** The text a member wrote just before its question card is what the card asks about, so it is part of the answer. */
+function askedAboutIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
+  let lastText: Message | undefined;
+  for (const message of messages) {
+    if (message.role === "user") lastText = undefined;
+    else if (message.kind === "text") lastText = message;
+    else if (message.kind === "options" && message.card?.requestType === "question" && lastText && lastText.from?.botId === message.from?.botId) {
+      ids.add(lastText.id);
+      lastText = undefined;
+    }
+  }
+  return ids;
+}
+
 /** A room shows a member's answer, not its working notes. */
 function assistantTurnFolds(messages: Message[]) {
-  return settledTurnFolds(messages, isNarration);
+  const askedAbout = askedAboutIds(messages);
+  return settledTurnFolds(messages, (message, turnId) => isNarration(message, turnId) && !askedAbout.has(message.id));
 }
 
 /** A conversation keeps the bot's own progress lines and folds only its finished tool steps. */
@@ -134,10 +157,13 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
     ? toolStepFolds(messages)
     : { byAnchorId: new Map<string, TurnFold>(), hiddenIds: new Set<string>() };
   let run: Message[] = [];
+  let files: Message[] = [];
   const flush = () => {
     if (run.length > 1) items.push({ kind: "run", id: `run:${run[0].id}`, messages: run });
-    else for (const message of run) items.push({ kind: "message", message });
+    else if (files.length > 1) items.push({ kind: "files", id: `files:${files[0].id}`, messages: files });
+    else for (const message of [...run, ...files]) items.push({ kind: "message", message });
     run = [];
+    files = [];
   };
   for (const message of messages) {
     const turn = folds.byAnchorId.get(message.id);
@@ -150,6 +176,7 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
     if (foldable(message)) {
       const first = run[0];
       if (
+        files.length ||
         first &&
         (first.role !== message.role ||
           first.from?.botId !== message.from?.botId ||
@@ -158,6 +185,12 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
         flush();
       }
       run.push(message);
+      continue;
+    }
+    if (foldAssistantTurns && isFilesOnly(message)) {
+      const first = files[0];
+      if (!first || message.reactions?.length || first.turnId !== message.turnId || first.from?.botId !== message.from?.botId || localDay(first.at) !== localDay(message.at)) flush();
+      files.push(message);
       continue;
     }
     flush();

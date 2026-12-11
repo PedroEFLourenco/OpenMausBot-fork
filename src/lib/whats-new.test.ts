@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import type { CloudOffer } from "../../electron/cloud-home.mjs";
 import type { CloudListEntry } from "../../electron/cloud-list.mjs";
 
 import { setLocale } from "@/lib/i18n";
-import { togetherSlideDue, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
+import { serverSetupHere, togetherSlideDue, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
 
 const DAY = 86_400_000, NOW = Date.UTC(2026, 10, 12);
 const OFFER: CloudOffer = { recommended: "pro", refundDays: 14, plans: [
@@ -101,65 +101,87 @@ describe("the funnel", () => {
   });
 });
 
-describe("the slides: Apps, Publish, then the Cloud and Team, then the notice of the bots together", () => {
+describe("the slides: your own server, the sponsor's, the Cloud and Team, then the notice of the bots together", () => {
   const start = { kind: "start" as const };
   const invite = { kind: "invite" as const, url: "https://cloud.openmausbot.com/team/t1/people?invite=1" };
-  const apps = { place: "computer" as const, install: true };
   const carousel = (extra: Partial<Parameters<typeof whatsNewCarousel>[0]> = {}) =>
-    whatsNewCarousel({ plans: whatsNewView({ status: "signed-out" }, OFFER), team: start, cloud: false, apps, ...extra });
+    whatsNewCarousel({ plans: whatsNewView({ status: "signed-out" }, OFFER), team: start, server: true, modelgo: false, addKey: true, ...extra });
   const slides = (extra: Partial<Parameters<typeof whatsNewCarousel>[0]> = {}) => (carousel(extra) as WhatsNewView).slides;
 
-  it("no plan on this desktop: Apps, Publish, the new Cloud and Team, the plans with their terms", () => {
+  it("no plan on this computer's page: your own server, the new Cloud and Team, the plans with their terms", () => {
     const view = carousel() as WhatsNewView;
-    expect(view.slides).toEqual(["apps", "publish", "pro", "team"]);
+    expect(view.slides).toEqual(["server", "pro", "team"]);
     expect(view.team).toEqual({ kind: "start" });
     expect(view.plans).toEqual({ pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } });
-    expect(view.audience).toBe("none"); expect(view.apps).toEqual(apps);
+    expect(view.audience).toBe("none"); expect(view.addKey).toBe(true);
   });
 
-  it("a plan of one's own: what is new on their Cloud, and Team in the app's own Add a Cloud", () => {
-    const view = carousel({ plans: whatsNewView(onPlan("pro"), OFFER), cloud: true }) as WhatsNewView;
-    expect(view.slides).toEqual(["apps", "publish", "cloudNews", "team"]); expect(view.team).toEqual({ kind: "start" }); expect(view.audience).toBe("own");
+  it("the sponsor's slide comes after your own server and before the plans, where its card would show", () => {
+    expect(slides({ modelgo: true })).toEqual(["server", "modelgo", "pro", "team"]);
+    expect(slides({ modelgo: true, server: false, plans: "none", team: null })).toEqual(["modelgo"]);
+    expect((carousel({ modelgo: true, addKey: false }) as WhatsNewView).addKey, "someone who can't save a key here").toBe(false);
   });
 
-  it("in a team, on this desktop or as a Team Cloud's member: what is new on the Cloud and in the team, never a button that sells", () => {
-    const view = carousel({ plans: "none", team: { kind: "got-it" }, cloud: true }) as WhatsNewView;
-    expect(view.slides).toEqual(["apps", "publish", "cloudNews", "teamNews"]);
+  it("a plan of one's own: Team in the app's own Add a Cloud; the Cloud's dated news is gone", () => {
+    const view = carousel({ plans: whatsNewView(onPlan("pro"), OFFER) }) as WhatsNewView;
+    expect(view.slides).toEqual(["server", "team"]); expect(view.team).toEqual({ kind: "start" }); expect(view.audience).toBe("own");
+  });
+
+  it("in a team: no plan slide and no team news, never a button that sells", () => {
+    const view = carousel({ plans: "none", team: { kind: "got-it" } }) as WhatsNewView;
+    expect(view.slides).toEqual(["server"]);
     expect(view.team).toBeUndefined(); expect(view.plans).toEqual({});
   });
 
-  it("a Team Cloud's Owner or Admin on its page: Invite your team, with no price, after what is new on the Cloud", () => {
-    const view = carousel({ plans: "none", team: invite, cloud: true, apps: { place: "cloud", install: false } }) as WhatsNewView;
-    expect(view.slides).toEqual(["apps", "publish", "cloudNews", "team"]); expect(view.team).toEqual(invite); expect(view.plans).toEqual({});
-    expect(view.apps).toEqual({ place: "cloud", install: false });
+  it("a Team Cloud's Owner or Admin on its page in a browser: Invite your team, with no price", () => {
+    const view = carousel({ plans: "none", team: invite, server: false }) as WhatsNewView;
+    expect(view.slides).toEqual(["team"]); expect(view.team).toEqual(invite); expect(view.plans).toEqual({});
   });
 
-  it("a page that sells no plan and knows of no Cloud (a browser, a remote client): Team at the listed price", () => {
-    const view = carousel({ plans: "none", staging: true }) as WhatsNewView;
-    expect(view.slides).toEqual(["apps", "publish", "team"]);
-    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $20 for each extra person." } });
+  it("a page that sells no plan (a browser): Team at the listed price, and no server slide", () => {
+    const view = carousel({ plans: "none", staging: true, server: false }) as WhatsNewView;
+    expect(view.slides).toEqual(["team"]);
+    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $12 for each extra person." } });
     expect(view.audience).toBe("other"); expect(view.staging).toBe(true);
   });
 
-  it("an organization's desktop: no team slide of any kind; Apps and Publish still", () => {
-    expect(slides({ plans: "none", team: null })).toEqual(["apps", "publish"]);
-    expect(slides({ plans: "none", team: null, cloud: true })).toEqual(["apps", "publish", "cloudNews"]);
+  it("nothing for this page: none, so What's new is not owed here and stays for a page that has a slide", () => {
+    expect(carousel({ plans: "none", team: null, server: false })).toBe("none");
+    expect(carousel({ plans: "none", team: { kind: "got-it" }, server: false })).toBe("none");
+  });
+
+  it("an organization's desktop: no team slide of any kind; your own server still", () => {
+    expect(slides({ plans: "none", team: null })).toEqual(["server"]);
   });
 
   it("an offer that sells no Team plan drops the Team slide; one not read keeps it at the listed price", () => {
     const noTeam = { ...OFFER, plans: OFFER.plans.filter(plan => plan.tier !== "team") };
-    expect(slides({ plans: whatsNewView(free, noTeam), teamSold: false })).toEqual(["apps", "publish", "pro"]);
-    expect(slides({ plans: "none", teamSold: undefined })).toEqual(["apps", "publish", "team"]);
-    expect(slides({ plans: "none", team: invite, teamSold: false }), "inviting needs no plan to sell").toEqual(["apps", "publish", "team"]);
+    expect(slides({ plans: whatsNewView(free, noTeam), teamSold: false })).toEqual(["server", "pro"]);
+    expect(slides({ plans: "none", teamSold: undefined })).toEqual(["server", "team"]);
+    expect(slides({ plans: "none", team: invite, teamSold: false }), "inviting needs no plan to sell").toEqual(["server", "team"]);
   });
 
-  it("the notice of the bots together comes last, after the Cloud and the team", () => {
-    expect(slides({ plans: "none", team: { kind: "got-it" }, cloud: true, together: true })).toEqual(["apps", "publish", "cloudNews", "teamNews", "together"]);
-    expect(slides({ plans: whatsNewView(onPlan("pro"), OFFER), cloud: true, together: true })).toEqual(["apps", "publish", "cloudNews", "team", "together"]);
+  it("the notice of the bots together comes last", () => {
+    expect(slides({ plans: "none", team: { kind: "got-it" }, together: true })).toEqual(["server", "together"]);
+    expect(slides({ plans: whatsNewView(onPlan("pro"), OFFER), modelgo: true, together: true })).toEqual(["server", "modelgo", "team", "together"]);
   });
 
   it("waits while the plan slides are read", () => {
     expect(carousel({ plans: "loading" })).toBe("loading");
+  });
+});
+
+describe("your own server's slide: where its setup is", () => {
+  it("this computer's page of a desktop app that has the setup; never another page, a browser or an app without it", () => {
+    try {
+      vi.stubGlobal("window", { ogb: { serverInstall: {} } });
+      expect(serverSetupHere(true)).toBe(true);
+      expect(serverSetupHere(false), "another place's page, or a remote client").toBe(false);
+      vi.stubGlobal("window", { ogb: {} });
+      expect(serverSetupHere(true), "a desktop app without the setup").toBe(false);
+      vi.stubGlobal("window", {});
+      expect(serverSetupHere(true)).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

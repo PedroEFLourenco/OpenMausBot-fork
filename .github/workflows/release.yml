@@ -110,11 +110,11 @@ jobs:
     # run): its own run, a run on a commit with the same tree, or, for a
     # version-only bump, its parent's (scripts/release-ci.mjs, docs/ci.md).
     # The wait overlaps the platform builds, so a green commit costs no time;
-    # a red or missing verdict stops the release before any draft exists. Main keeps
-    # one CI run going and one waiting, so a burst of merges can replace the
-    # release commit's own run: scripts/release-ci.mjs then runs CI on the
-    # commit in its own lane (a release-ci/v<version> branch no merge can
-    # touch) and deletes that branch afterwards.
+    # a red or missing verdict stops the release before any draft exists. A push
+    # to main runs only Linux's and Windows' shards, so without a full run on
+    # the same tree scripts/release-ci.mjs runs CI on the commit in its own lane
+    # (a release-ci/v<version> branch no merge can touch) and deletes that
+    # branch afterwards.
     name: CI passed on the release commit
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
@@ -133,6 +133,7 @@ jobs:
           sparse-checkout: |
             scripts/release-ci.mjs
             scripts/ci-scope.mjs
+            scripts/ci-import-graph.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -732,7 +733,7 @@ jobs:
           # Publishing created the tag with this workflow's token, and GitHub
           # starts no workflow from events that token creates. Start the
           # tag-driven publishes by hand, on the tag, so they see refs/tags/v*.
-          for workflow in npm-package.yml docker.yml connector-release.yml; do
+          for workflow in npm-package.yml docker.yml connector-release.yml relay-image.yml; do
             GH_TOKEN="$CANONICAL_TOKEN" gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "v$VERSION"
           done
-          echo "dispatched the npm package, Docker image and connector image publishes on v$VERSION"
+          echo "dispatched the npm package, Docker, connector and relay image publishes on v$VERSION"
