@@ -18,6 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DATA_DIR } from "./config.ts";
 import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
+import { holdsSeveralRepositories } from "./fork-repositories.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 
@@ -210,17 +211,6 @@ export function refusalReason(cwd: string): string | null {
 /** refusalReason, and a parent folder of several repositories: a snapshot before each turn would walk every one of them. */
 export async function folderRefusal(cwd: string): Promise<string | null> {
   return refusalReason(cwd) ?? ((await holdsSeveralRepositories(resolve(cwd))) ? "checkpoints are not taken in a folder that holds several repositories: give the bot one of them as its folder" : null);
-}
-
-async function holdsSeveralRepositories(dir: string): Promise<boolean> {
-  if (existsSync(join(dir, ".git"))) return false;
-  let repositories = 0;
-  try {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && existsSync(join(dir, entry.name, ".git")) && ++repositories > 1) return true;
-    }
-  } catch {}
-  return false;
 }
 
 function shadowDir(botId: string, cwd: string): string {
