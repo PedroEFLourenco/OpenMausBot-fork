@@ -24,6 +24,7 @@ release
 !cloudflare/control-plane/.dev.vars.example
 cloudflare/control-plane/worker-configuration.d.ts
 .claude/worktrees/
+.grok/
 .vercel/
 .pi/
 relay/rust/target/
