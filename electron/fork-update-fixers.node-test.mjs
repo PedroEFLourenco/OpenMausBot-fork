@@ -86,8 +86,18 @@ function fixture({ conflict = true } = {}) {
   const broken = program("broken", 'echo half > a.txt\necho "unexpected crash" >&2\nexit 2');
   const markers = program("markers", [
     `case "$*" in`,
-    `  ${TASK.conflict}) printf '<<<<<<< HEAD\\nhalf\\n=======\\nofficial\\n>>>>>>> upstream\\n' > a.txt;;`,
+    `  ${TASK.conflict}*|*pass *of conflict fixing*)`,
+    '    if [ -f .conflict-pass ]; then printf "resolved\\n" > a.txt; exit 0; fi',
+    "    touch .conflict-pass",
+    `    printf '<<<<<<< HEAD\\nhalf\\n=======\\nofficial\\n>>>>>>> upstream\\n' > a.txt;;`,
+    `  ${TASK.held}) echo kept > held-fix.txt;;`,
+    `  ${TASK.check}) [ -e fixed.txt ] || echo ok > fixed.txt;;`,
     "esac",
+    "exit 0",
+  ].join("\n"));
+  const stubborn = program("stubborn", [
+    `case "$*" in ${TASK.conflict}*) printf '<<<<<<< HEAD\\nx\\n=======\\ny\\n>>>>>>> upstream\\n' > a.txt;; esac`,
+    'echo "done for now" >&2',
     "exit 0",
   ].join("\n"));
 
@@ -100,7 +110,7 @@ function fixture({ conflict = true } = {}) {
     .filter((name) => name !== "pnpm");
   const log = () => readFileSync(forkPaths(data).log, "utf8");
   const work = forkPaths(data).work;
-  return { root, data, fork, work, out, resolves, broken, markers, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, data, fork, work, out, resolves, broken, markers, stubborn, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("only the chosen AI fixes conflicts, even when another AI is in fixerBackups", () => {
@@ -159,15 +169,17 @@ test("when usage runs out on a custom command, the status names it and quotes th
   }
 });
 
-test("when the chosen AI leaves conflict markers, the status names it and how many files are left", () => {
+test("when markers remain after every pass, the status lists files and quotes the fixer's output", () => {
   const f = fixture();
   try {
-    f.settings({ fixer: fixer("markers", "codex", f.markers), fixerBackups: [fixer("grok", "grok", f.out, { GROK_HOME: "/g" })] });
+    f.settings({ fixer: fixer("stubborn", "codex", f.stubborn) });
     f.run();
-    assert.deepEqual(f.asked(), ["markers"]);
+    assert.match(f.log(), /conflict-fix pass 2:/, "the updater asks the same fixer again while markers remain");
+    assert.ok(f.asked().length >= 2, "the updater retries before it gives up");
     assert.equal(f.status().state, "conflict");
-    assert.match(f.status().message, /markers could not resolve every conflict/);
-    assert.match(f.status().message, /files still have markers/);
+    assert.match(f.status().message, /still left \d+ files with conflict markers after \d+ passes/);
+    assert.match(f.status().message, /Still conflicted: a\.txt/);
+    assert.match(f.status().message, /last output ended with:.*done for now/);
   } finally {
     f.done();
   }

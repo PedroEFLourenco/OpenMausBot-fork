@@ -59,6 +59,7 @@ export const FAILURE_TAIL: number;
 export function usageExhausted(run: FixerRun): boolean;
 export function fixerLabel(fixer: RunnableFixer): string;
 export function fixerRunFailure(run: FixerRun): string;
+export function fixerOutputTail(run?: FixerRun, max?: number): string;
 export function commandFixer(command: string | null | undefined): CommandFixer | null;
 export function fixerChain(
   updates: { fixConflicts: boolean; fixer: ForkFixer | null; fixerCommand?: string | null; fixerBackups?: ForkFixer[] },

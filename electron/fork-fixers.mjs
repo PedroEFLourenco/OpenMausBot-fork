@@ -179,6 +179,14 @@ export function fixerRunFailure({ code, timedOut = false, stdout = "", stderr = 
   return snippet ? `exit ${code}: ${snippet}` : `exit ${code}`;
 }
 
+/** The end of a fixer's output for status messages when it exited cleanly but work is unfinished. */
+export function fixerOutputTail({ stdout = "", stderr = "" } = {}, max = 400) {
+  const lines = `${stderr}\n${stdout}`.trim().slice(-FAILURE_TAIL).split("\n").map((line) => line.trim()).filter(Boolean);
+  const tail = lines.slice(-4).join(" ");
+  if (!tail) return "";
+  return tail.length <= max ? tail : `…${tail.slice(-max)}`;
+}
+
 /** Asks each fixer in `chain` in turn until one runs without its usage running out. `ask` runs one and returns its run;
  * `restart` puts the work back as it was before the next one starts. Returns the fixer that answered and its run, or
  * null when every one's usage ran out. */

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
-import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerRunFailure } from "../electron/fork-fixers.mjs";
+import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerOutputTail, fixerRunFailure } from "../electron/fork-fixers.mjs";
 import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -39,6 +39,8 @@ const APP_EXECUTABLE = /\/OpenMausBot\+?\.app\/Contents\/MacOS\/[^/]+$/;
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
 const FIXER_TIMEOUT_MS = 60 * 60 * 1000;
+/** How many times the chosen fixer may be asked while conflict markers or unmerged paths remain. */
+const MAX_CONFLICT_PASSES = 15;
 const CHECK_WAIT_MS = 2 * 60 * 1000;
 const LOCK_SETUP_MS = 10_000;
 const BRIEF_HOLDERS = new Set(["check", "handoff"]);
@@ -239,7 +241,7 @@ function askFixer(fixer, cwd, prompt) {
   const { program, args, env } = fixerCommand(fixer, prompt, cwd);
   log(`asking ${fixer.name}${fixer.model ? ` (${fixer.model}${fixer.effort ? `, ${fixer.effort}` : ""})` : ""}`);
   const result = run(...launch(program, args), { cwd, env, allowFail: true, capture: true, timeout: FIXER_TIMEOUT_MS });
-  appendFileSync(paths.log, result.stdout.slice(-20_000));
+  appendFileSync(paths.log, `${result.stderr.slice(-8_000)}${result.stdout.slice(-20_000)}`);
   log(result.timedOut ? `${fixer.name} ran out of time` : `${fixer.name} finished with exit ${result.code}`);
   return result;
 }
@@ -277,6 +279,55 @@ function conflictMarkers(cwd) {
   return found.split("\n").filter(Boolean);
 }
 
+function conflictFiles(cwd) {
+  return [...new Set([...unmergedFiles(cwd), ...conflictMarkers(cwd)])].sort();
+}
+
+/** Files the fixer cleaned but git still lists as unmerged until they are staged. */
+function stageCleanConflicts(cwd) {
+  const marked = new Set(conflictMarkers(cwd));
+  for (const file of unmergedFiles(cwd)) {
+    if (!marked.has(file)) git(cwd, ["add", "--", file], { allowFail: true });
+  }
+}
+
+function conflictFixBrief(files, { pass, started }) {
+  const list = (paths, limit = 40) => {
+    const shown = paths.slice(0, limit);
+    const more = paths.length > limit ? `\n… and ${paths.length - limit} more.` : "";
+    return `${shown.map((file) => `- ${file}`).join("\n")}${more}`;
+  };
+  if (pass === 1) {
+    return [
+      "A `git merge upstream/main` stopped with conflicts in these files:",
+      list(files),
+      "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
+      "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
+      "Work through the whole list. Run `pnpm typecheck` when you can. Leave no `<<<<<<<` markers.",
+      "Stage nothing; the updater commits when every conflict is gone.",
+    ].join("\n");
+  }
+  return [
+    `After pass ${pass - 1} of conflict fixing, ${files.length} of the original ${started} files still have conflict`,
+    "markers or are unmerged. Finish them now:",
+    list(files),
+    "Do not stop until every file above is clean. Stage nothing; the updater commits when all are resolved.",
+  ].join("\n");
+}
+
+function conflictGaveUp({ fixer, run, passes, started, left }) {
+  const parts = [
+    `${fixerLabel(fixer)} still left ${left.length} files with conflict markers after ${passes} pass${passes === 1 ? "" : "es"} (the merge started with ${started}).`,
+    left.length > 0 && `Still conflicted: ${left.slice(0, 25).join(", ")}${left.length > 25 ? ", …" : ""}.`,
+  ];
+  const tail = fixerOutputTail(run);
+  if (tail) parts.push(`The fixer's last output ended with: ${tail}`);
+  else if (run.code === 0) parts.push("The fixer exited cleanly but did not clear every marker.");
+  else parts.push(`${fixerRunFailure(run)}.`);
+  parts.push("Click Prepare update to try again, or merge by hand.");
+  return parts.filter(Boolean).join(" ");
+}
+
 function ensureUpstream(repo) {
   if (git(repo, ["remote", "get-url", "upstream"], { allowFail: true }).code !== 0) git(repo, ["remote", "add", "upstream", UPSTREAM_URL]);
   git(repo, ["fetch", "--quiet", "upstream", "main"], { step: "fetch" });
@@ -308,41 +359,48 @@ function abortMerge() {
 
 function mergeUpstream(settings) {
   if (startMerge().code === 0) return false;
-  const conflicts = unmergedFiles(paths.work);
-  if (!conflicts.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
-  log(`conflicts in ${conflicts.length} files: ${conflicts.join(", ")}`);
-  setStatus({ step: "conflicts", conflicts });
+  const started = conflictFiles(paths.work);
+  if (!started.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
+  log(`conflicts in ${started.length} files: ${started.join(", ")}`);
+  setStatus({ step: "conflicts", conflicts: started });
   const chain = fixers(settings);
   if (!chain.length) {
     abortMerge();
-    throw new StepFailed("conflicts", `The update has conflicts. ${noFixerReason(settings)}`, { state: "conflict", conflicts });
+    throw new StepFailed("conflicts", `The update has conflicts. ${noFixerReason(settings)}`, { state: "conflict", conflicts: started });
   }
-  const answer = askFixers(chain, paths.work, [
-    "A `git merge upstream/main` stopped with conflicts in these files:",
-    ...conflicts.map((file) => `- ${file}`),
-    "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
-    "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
-    "Run `pnpm typecheck` to check your work. Leave no conflict markers. Stage nothing; the updater commits.",
-  ].join("\n"), () => {
+  const resetMerge = () => {
     abortMerge();
     startMerge();
-  });
-  if (!answer || answer.usageExhausted) {
-    abortMerge();
-    const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
-    throw new StepFailed("conflicts", `The update has conflicts. ${reason}`, { state: "conflict", conflicts });
+  };
+  let lastAnswer = null;
+  let passes = 0;
+  while (passes < MAX_CONFLICT_PASSES) {
+    const files = conflictFiles(paths.work);
+    if (!files.length) break;
+    passes += 1;
+    log(`conflict-fix pass ${passes}: ${files.length} files still need work`);
+    setStatus({ step: passes === 1 ? "conflicts" : `conflicts (pass ${passes})`, conflicts: files });
+    const answer = askFixers(chain, paths.work, conflictFixBrief(files, { pass: passes, started: started.length }), passes === 1 ? resetMerge : () => {});
+    if (!answer || answer.usageExhausted) {
+      abortMerge();
+      const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
+      throw new StepFailed("conflicts", `The update has conflicts. ${reason}`, { state: "conflict", conflicts: files });
+    }
+    if (answer.run.code !== 0) {
+      abortMerge();
+      throw new StepFailed("conflicts", `${stoppedEarly(answer)}; see the log.`, { state: "conflict", conflicts: files });
+    }
+    lastAnswer = answer;
+    stageCleanConflicts(paths.work);
+    const after = conflictFiles(paths.work);
+    if (!after.length) break;
+    log(`pass ${passes} finished with exit 0; ${after.length} files still conflicted`);
   }
-  if (answer.run.code !== 0) {
-    abortMerge();
-    throw new StepFailed("conflicts", `${stoppedEarly(answer)}; see the log.`, { state: "conflict", conflicts });
-  }
-  const left = conflictMarkers(paths.work);
+  const left = conflictFiles(paths.work);
   if (left.length) {
     abortMerge();
-    throw new StepFailed("conflicts", [
-      `${fixerLabel(answer.fixer)} could not resolve every conflict (${left.length} files still have markers).`,
-      fixerRunFailure(answer.run) && `Last run: ${fixerRunFailure(answer.run)}.`,
-    ].filter(Boolean).join(" "), { state: "conflict", conflicts: left });
+    if (!lastAnswer) throw new StepFailed("conflicts", "The update has conflicts that were not fixed; see the log.", { state: "conflict", conflicts: left });
+    throw new StepFailed("conflicts", conflictGaveUp({ fixer: lastAnswer.fixer, run: lastAnswer.run, passes, started: started.length, left }), { state: "conflict", conflicts: left });
   }
   git(paths.work, ["add", "-A"]);
   git(paths.work, ["commit", "--no-edit", "--quiet"], { step: "merge" });
