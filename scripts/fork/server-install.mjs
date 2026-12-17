@@ -47,7 +47,7 @@ exec node "$DIR/dist-server/openmausbot.js" "$@"
 `;
 }
 
-export function restartTargets(platform = PLATFORM) {
+export function restartTargets() {
   return {
     launchdLabel: LAUNCHD_LABEL,
     systemdUnit: SYSTEMD_UNIT_NAME,

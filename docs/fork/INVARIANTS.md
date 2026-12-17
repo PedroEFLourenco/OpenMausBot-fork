@@ -1,7 +1,7 @@
 # Fork invariants
 
-This fork takes every official update, but these rules always hold. `scripts/fork-update.mjs` gives this file to Claude
-Code when it resolves a merge conflict or a failed check. `scripts/testing/fork-privacy-guard.test.ts` checks most of
+This fork takes every official update, but these rules always hold. `scripts/fork-update.mjs` gives this file to the AI
+chosen for conflict fixing when it resolves a merge conflict or a failed check. `scripts/testing/fork-privacy-guard.test.ts` checks most of
 them.
 
 ## 1. No data leaves for the vendor or a tracker

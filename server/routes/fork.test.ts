@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forkPaths, readForkSettings } from "../../electron/fork-build.mjs";
 import { startUpdateAction, syncNightlyJob } from "../../electron/fork-update-control.mjs";
+import type { ForkFixer } from "../../electron/fork-fixers.mjs";
 import type { RequestAuth } from "../request-auth.ts";
 import { createForkRoutes } from "./fork.ts";
 import { PASS, type RouteContext } from "./table.ts";
@@ -34,6 +35,15 @@ const routines = {
   offers: (botId: string, model: string, effort?: string) => botId === "gone" ? "no-bot" as const : model.startsWith("claude-") && (!effort || ["low", "medium", "high"].includes(effort)),
 };
 
+const CODEX = { instanceId: "codex", engine: "codex" as const, name: "Codex", efforts: [], models: [{ id: "gpt-5.5", label: "GPT-5.5", efforts: ["high"] }] };
+const fixers = {
+  choices: () => [CODEX],
+  resolve: (pick: { instanceId: string; model: string | null; effort: string | null }) => pick.instanceId === "codex"
+    ? { instanceId: "codex", engine: "codex" as const, name: "Codex", cli: "/opt/homebrew/bin/codex", home: {}, model: pick.model, effort: pick.effort }
+    : { error: "That AI is not set up in this app, or cannot fix conflicts." },
+  backups: vi.fn((): ForkFixer[] => [{ instanceId: "codex", engine: "codex" as const, name: "Codex", cli: "/opt/homebrew/bin/codex", home: {}, model: null, effort: null }]),
+};
+
 async function call(path: string, method: string, body?: unknown, auth = owner, desktop = true) {
   const sent: { status?: number; body?: any } = {};
   const ctx = {
@@ -41,7 +51,7 @@ async function call(path: string, method: string, body?: unknown, auth = owner, 
     json: (_res: unknown, status: number, value: unknown) => { sent.status = status; sent.body = value; },
     readBody: async () => body,
   } as unknown as RouteContext;
-  const out = await createForkRoutes({ dataDir: dir, desktop, routines })(ctx);
+  const out = await createForkRoutes({ dataDir: dir, desktop, routines, fixers })(ctx);
   return out === PASS ? null : sent;
 }
 
@@ -68,6 +78,54 @@ describe("fork routes", () => {
     expect((await call("/api/fork/settings", "PUT", { updates: { repo: "/tmp/elsewhere" } }))?.status).toBe(400);
     expect((await call("/api/fork/settings", "PUT", { egress: { mode: "everything" } }))?.status).toBe(400);
     expect(readForkSettings(dir).updates.repo).toBeNull();
+  });
+
+  it("list the AIs that can fix conflicts, and store the one chosen as the server resolves it", async () => {
+    expect((await call("/api/fork", "GET"))?.body.fixers).toEqual([CODEX]);
+    expect((await call("/api/fork", "GET"))?.body.fixerTakesOver).toEqual(["Codex"]);
+    fixers.backups.mockReturnValueOnce([
+      { instanceId: "claude", engine: "claude" as const, name: "Claude", cli: "/x/claude", home: {}, model: null, effort: null },
+      { instanceId: "codex", engine: "codex" as const, name: "Codex", cli: "/opt/homebrew/bin/codex", home: {}, model: null, effort: null },
+    ]);
+    expect((await call("/api/fork", "GET"))?.body.fixerTakesOver, "Claude Code on this Mac is the same account").toEqual(["Codex"]);
+    const chosen = await call("/api/fork/settings", "PUT", { updates: { fixer: { instanceId: "codex", model: "gpt-5.5", effort: "high" } } });
+    expect(chosen?.status).toBe(200);
+    expect(readForkSettings(dir).updates.fixer).toEqual({ instanceId: "codex", engine: "codex", name: "Codex", cli: "/opt/homebrew/bin/codex", home: {}, model: "gpt-5.5", effort: "high" });
+    expect(chosen?.body.fixerTakesOver, "the chosen AI does not take over from itself").toEqual([]);
+    expect((await call("/api/fork/settings", "PUT", { updates: { fixer: { instanceId: "groq", model: null, effort: null } } }))?.status).toBe(400);
+    expect((await call("/api/fork/settings", "PUT", { updates: { fixer: { instanceId: "codex", model: null, effort: null, cli: "/bin/sh" } } }))?.status).toBe(400);
+    expect(readForkSettings(dir).updates.fixer?.cli).toBe("/opt/homebrew/bin/codex");
+    expect((await call("/api/fork/settings", "PUT", { updates: { fixConflicts: false } }))?.status).toBe(200);
+    expect(readForkSettings(dir).updates.fixer?.instanceId).toBe("codex");
+    expect((await call("/api/fork/settings", "PUT", { updates: { fixer: null } }))?.status).toBe(200);
+    expect(readForkSettings(dir).updates.fixer).toBeNull();
+  });
+
+  it("keep the custom fixer command beside the chosen AI, and name it as the default", async () => {
+    const saved = await call("/api/fork/settings", "PUT", { updates: { fixerCommand: "  /opt/bin/fix-it --quiet " } });
+    expect(saved?.status).toBe(200);
+    expect(readForkSettings(dir).updates.fixerCommand).toBe("/opt/bin/fix-it --quiet");
+    expect(saved?.body.fixerDefault).toBe("fix-it (custom command)");
+    await call("/api/fork/settings", "PUT", { updates: { fixer: { instanceId: "codex", model: null, effort: null } } });
+    const chosen = await call("/api/fork", "GET");
+    expect(chosen?.body.settings.updates.fixerCommand, "choosing an AI keeps the command").toBe("/opt/bin/fix-it --quiet");
+    expect(chosen?.body.fixerTakesOver).toEqual(["fix-it (custom command)"]);
+    expect((await call("/api/fork/settings", "PUT", { updates: { fixerCommand: "x".repeat(301) } }))?.status).toBe(400);
+    await call("/api/fork/settings", "PUT", { updates: { fixerCommand: null, fixer: null } });
+    expect((await call("/api/fork", "GET"))?.body.fixerDefault).toBe("Claude Code");
+  });
+
+  it("write the AIs that take over when the fixer's usage runs out, on each settings change and before a prepare", async () => {
+    await call("/api/fork/settings", "PUT", { updates: { nightlyCheck: true } });
+    expect(readForkSettings(dir).updates.fixerBackups.map((fixer) => fixer.instanceId)).toEqual(["codex"]);
+    fixers.backups.mockReturnValueOnce([]);
+    vi.mocked(startUpdateAction).mockResolvedValueOnce({ started: true });
+    await call("/api/fork/update/prepare", "POST");
+    expect(readForkSettings(dir).updates.fixerBackups).toEqual([]);
+    fixers.backups.mockClear();
+    vi.mocked(startUpdateAction).mockResolvedValueOnce({ started: true });
+    await call("/api/fork/update/check", "POST");
+    expect(fixers.backups).not.toHaveBeenCalled();
   });
 
   it("turn the nightly check on and off, and refuse the old nightly switch", async () => {

@@ -16,7 +16,8 @@ The rules that every update keeps are in [INVARIANTS.md](INVARIANTS.md).
 - macOS on Apple silicon or Intel, with the Xcode command line tools (`xcode-select --install`).
 - Node.js 24 or later, and pnpm 10 (`corepack enable`).
 - Git, with this checkout on the `fork/main` branch.
-- Optional: Claude Code, signed in, to fix update conflicts by itself.
+- Optional: an AI command-line program, signed in, to fix update conflicts by itself: Claude Code, Codex, Gemini CLI,
+  Grok, Cursor (`cursor-agent`) or OpenCode.
 
 ## Install the first time
 
@@ -69,7 +70,7 @@ opens it.
 Appearance; search Settings for "custom" to find it.
 
 - **Check for updates** fetches the official source and compares it with your fork. It merges, builds and runs
-  nothing else, so it costs no Claude Code tokens. When the official source has changes your fork lacks, the status
+  nothing else, so it costs no AI tokens. When the official source has changes your fork lacks, the status
   says "An official update is ready to be prepared".
 - **Prepare update** appears when a check found an update, or when an earlier preparation stopped. It merges the
   official source into your fork, runs the checks and builds the app. It does not install it. Only this button, or
@@ -79,8 +80,24 @@ Appearance; search Settings for "custom" to find it.
   goes for a rollback.
 - **Check for updates every night** runs the check at 03:30. When it finds an update, Settings and the sidebar's
   account menu show it. It never prepares or installs an update.
-- **Fix conflicts with Claude Code** lets Claude Code resolve a merge conflict or a failed check under the fork's
-  rules, while you prepare an update. Every check must pass again before a build is offered.
+- **Fix conflicts with AI** lets an AI resolve a merge conflict or a failed check under the fork's rules, while you
+  prepare an update. Every check must pass again before a build is offered.
+- **AI for conflicts**, **Model** and **Effort** choose that AI. The list holds the AIs set up in Settings > AI whose
+  program the updater can run on this Mac: Claude Code, Codex, Gemini CLI, Grok, Cursor and OpenCode. The default is
+  Claude Code on this Mac. The updater runs the program with its own sign-in. An account that signs in with a key, a
+  token or an endpoint that the app keeps shows as unavailable: the updater never gets those secrets.
+- Gemini CLI runs with edits approved, but the updater does not turn off its web tools, as it does for the other AIs.
+  Its web search may stay on and send parts of the code in search queries. Choose another AI if that matters to you.
+- To use another program, set `updates.fixerCommand` (in `fork.json`, or with `PUT /api/fork/settings`): a command of
+  up to 300 characters. The updater runs it with the task as its last argument. It runs in place of Claude Code while
+  no AI is chosen, and after the chosen AI when one is. The updater does not limit its tools, so choose a command you
+  trust.
+- When the chosen AI's usage runs out (its program fails, and its last output names a usage, credit, quota or rate
+  limit), the next AI in the list that can fix conflicts takes over the same task, on its default model and effort.
+  The updater first drops the edits of the AI whose usage ran out, so the next one starts from the same work. An AI on
+  the same account is not asked twice. When every AI's usage has run out, the update stops; try again later.
+- An AI that fails for another reason, or runs out of time, does not hand the task on: the updater drops its edits and
+  the update stops.
 
 Older builds send `prepare` from their **Check for updates** button and `prepare --nightly` from their nightly job.
 The updater treats both as a check: only `prepare-update` prepares. The next install, or a change to the nightly
@@ -88,7 +105,7 @@ switch, rewrites the job.
 
 When you roll back to an older build and change a setting there, that build writes its own default for the nightly
 switch. If you had turned the nightly check off, turn it off again after you come back. The job only checks, so this
-costs no Claude Code tokens.
+costs no AI tokens.
 
 **From Terminal.**
 
@@ -105,8 +122,8 @@ node scripts/fork-update.mjs install
 ```
 
 When an update names a host that the fork has not reviewed, the updater holds it: it records the host in
-`electron/fork-held-hosts.json`, and the guard blocks it in every mode except Off. With **Fix conflicts with Claude
-Code** on, Claude Code then makes the app work without the host, where the app calls it at all. The update goes on,
+`electron/fork-held-hosts.json`, and the guard blocks it in every mode except Off. With **Fix conflicts with AI**
+on, the chosen AI then makes the app work without the host, where the app calls it at all. The update goes on,
 and the host shows under **Network guard** with an **Unblock** button.
 
 ### If something goes wrong

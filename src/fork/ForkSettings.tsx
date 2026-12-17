@@ -4,10 +4,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { EgressMode, ForkSettings as Settings } from "../../electron/fork-build.mjs";
 import type { EgressLogEntry, HeldHost } from "../../electron/fork-egress-policy.mjs";
+import type { FixerChoice } from "../../electron/fork-fixers.mjs";
 import type { ForkUpdateStatus, ForkVersion, InstalledBuild } from "../../electron/fork-update-control.mjs";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "@/components/SettingsPrimitives";
 import { Select } from "@/components/Select";
 import { api } from "@/state/api";
+import { FixerRows } from "./FixerRows";
 import { TransferSettings } from "./TransferSettings";
 import { announceForkUpdate } from "./update-item";
 import { waitingForStart, type StartedFrom } from "./update-wait";
@@ -23,6 +25,9 @@ interface ForkView {
   installed: InstalledBuild | null;
   versions: ForkVersion[];
   log: string;
+  fixers: FixerChoice[];
+  fixerDefault: string;
+  fixerTakesOver: string[];
 }
 
 const MODE_LABEL: Record<EgressMode, string> = {
@@ -111,15 +116,15 @@ export function ForkSettings() {
   };
   const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
     update.state === "available" && update.behind && `${update.behind} new official ${update.behind === 1 ? "commit" : "commits"}.`,
-    update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, update.fixedByClaude && "Claude Code fixed conflicts in this update.",
+    update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, (update.fixedBy ?? (update.fixedByClaude && "Claude Code")) && `${update.fixedBy ?? "Claude Code"} fixed conflicts in this update.`,
     (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
     update.finishedAt && `Finished ${when(update.finishedAt)}.`, update.checkedAt && `Checked ${when(update.checkedAt)}.`,
     update.notice].filter(Boolean).join(" ");
 
   return <>
     <SettingsGroup label="Updates" block="fork-updates" footnote={error ?? undefined}
-      description="This build comes from your fork. Check for updates only looks at the official source. Prepare update merges it into your fork, keeps your privacy and token changes, runs the checks and builds the app, with Claude Code if conflict fixing is on. Nothing installs until you click Install and restart.">
-      <SettingsRows>
+      description="This build comes from your fork. Check for updates only looks at the official source. Prepare update merges it into your fork, keeps your privacy and token changes, runs the checks and builds the app, with the AI you choose if conflict fixing is on. Nothing installs until you click Install and restart.">
+      <SettingsRows selectWidth={240}>
         <SettingRow title="Official updates" subtitle={updateLine}>
           {update.state === "ready"
             ? <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/install")}>Install and restart</button>
@@ -135,10 +140,12 @@ export function ForkSettings() {
           <Switch checked={settings.updates.nightlyCheck} aria-label="Check for updates every night"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightlyCheck: !settings.updates.nightlyCheck } })} />
         </SettingRow>
-        <SettingRow title="Fix conflicts with Claude Code" subtitle="When the official source conflicts with your changes, Claude Code on this Mac resolves them under the fork's rules. Every check must pass before a build is offered.">
-          <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with Claude Code"
+        <SettingRow title="Fix conflicts with AI" subtitle="When the official source conflicts with your changes, the AI you choose below resolves them on this Mac under the fork's rules. Every check must pass before a build is offered.">
+          <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with AI"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { fixConflicts: !settings.updates.fixConflicts } })} />
         </SettingRow>
+        {settings.updates.fixConflicts && <FixerRows fixer={settings.updates.fixer} choices={view.fixers ?? []} fallback={view.fixerDefault ?? "Claude Code"} takesOver={view.fixerTakesOver ?? []}
+          choose={(fixer) => void send("/api/fork/settings", "PUT", { updates: { fixer } })} />}
         <SettingRow title="Update log" subtitle={settings.updates.repo ? `Source folder: ${settings.updates.repo}` : "Install once with pnpm fork:install to link the source folder."}>
           <button type="button" className="ui-button" onClick={() => setShowLog((open) => !open)}>{showLog ? "Hide" : "Show"}</button>
         </SettingRow>

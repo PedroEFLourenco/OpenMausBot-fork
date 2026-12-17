@@ -51,6 +51,20 @@ describe("the fork's Settings routes on the desktop app's server", () => {
     expect((await asApp("GET", "/api/fork/update")).body).toEqual({ update: { state: "idle" } });
   });
 
+  it("lists the app's engines for conflict fixing, and stores the one chosen with its program", async () => {
+    const fixers = (await asApp("GET", "/api/fork")).body.fixers as Array<{ instanceId: string; engine: string; reason?: string }>;
+    const claude = fixers.find((choice) => choice.engine === "claude" && !choice.reason);
+    expect(claude, JSON.stringify(fixers)).toBeDefined();
+    expect(fixers.every((choice) => ["claude", "codex", "gemini", "grok", "cursor", "opencode"].includes(choice.engine))).toBe(true);
+
+    expect((await call("PUT", "/api/fork/settings", { updates: { fixer: { instanceId: claude!.instanceId, model: null, effort: null } } })).status).toBe(403);
+    expect((await asApp("PUT", "/api/fork/settings", { updates: { fixer: { instanceId: "no-such-engine", model: null, effort: null } } })).status).toBe(400);
+    expect((await asApp("PUT", "/api/fork/settings", { updates: { fixer: { instanceId: claude!.instanceId, model: null, effort: null } } })).status).toBe(200);
+    const stored = JSON.parse(readFileSync(join(fixture.info.dataDir, "fork.json"), "utf8")).updates.fixer;
+    expect(stored).toMatchObject({ instanceId: claude!.instanceId, engine: "claude", model: null, effort: null });
+    expect(stored.cli).toMatch(/^\//);
+  });
+
   it("keeps serving the app with the guard blocking unknown hosts", async () => {
     const bots = await asApp("GET", "/api/bots");
     expect(bots.status).toBe(200);

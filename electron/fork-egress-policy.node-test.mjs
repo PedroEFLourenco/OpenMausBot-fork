@@ -68,7 +68,7 @@ test("reads only checked settings, and a patch keeps the rest", () => {
     writeForkSettings({ ...defaultForkSettings(), updates: { nightlyCheck: false, fixConflicts: true, repo: "/src/fork" } }, dir);
     const next = updateForkSettings({ egress: { mode: "block" } }, dir);
     assert.equal(next.egress.mode, "block");
-    assert.deepEqual(next.updates, { nightlyCheck: false, fixConflicts: true, repo: "/src/fork" });
+    assert.deepEqual(next.updates, { nightlyCheck: false, fixConflicts: true, fixer: null, fixerCommand: null, fixerBackups: [], repo: "/src/fork" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -83,7 +83,7 @@ test("a fork.json saved with the old nightly switch keeps its choice as a nightl
     writeFileSync(forkPaths(dir).settings, JSON.stringify({ version: 1, updates: { nightly: true, fixConflicts: true, repo: "/src/fork" } }));
     updateForkSettings({ egress: { mode: "log" } }, dir);
     const stored = JSON.parse(readFileSync(forkPaths(dir).settings, "utf8"));
-    assert.deepEqual(stored.updates, { nightlyCheck: true, fixConflicts: true, repo: "/src/fork" });
+    assert.deepEqual(stored.updates, { nightlyCheck: true, fixConflicts: true, fixer: null, fixerCommand: null, fixerBackups: [], repo: "/src/fork" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

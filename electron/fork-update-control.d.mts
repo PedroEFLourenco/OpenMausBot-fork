@@ -27,6 +27,9 @@ export interface ForkUpdateStatus {
   rollback?: ForkVersion;
   /** Hosts this update started to name, now held blocked. */
   heldHosts?: string[];
+  /** The name of the AI that fixed conflicts or failed checks in this update. */
+  fixedBy?: string;
+  /** Older updaters' form of `fixedBy`, always Claude Code. */
   fixedByClaude?: boolean;
 }
 

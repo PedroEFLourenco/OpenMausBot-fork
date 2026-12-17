@@ -5,7 +5,9 @@ import { z } from "zod";
 
 import { EGRESS_MODES, FORK_BUILD, effectiveEgressMode, readForkSettings, updateForkSettings, type EgressMode } from "../../electron/fork-build.mjs";
 import { APPROVED_HOSTS, BLOCKED_HOSTS, HELD_HOSTS, isBlockedHost, normalizeHost, readEgressLog } from "../../electron/fork-egress-policy.mjs";
+import { fixerChain, type FixerChoice, type ForkFixer } from "../../electron/fork-fixers.mjs";
 import { listVersions, PREPARE_ACTION, readInstalled, readUpdateLog, readUpdateStatus, startUpdateAction, syncNightlyJob, VERSION_ID, type UpdateAction } from "../../electron/fork-update-control.mjs";
+import type { ForkFixers } from "../fork-fixers.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -19,6 +21,7 @@ const settingsPatch = z.object({
   updates: z.object({
     nightlyCheck: z.boolean().optional(),
     fixConflicts: z.boolean().optional(),
+    fixer: z.object({ instanceId: z.string().min(1).max(200), model: z.string().min(1).max(200).nullable(), effort: z.string().min(1).max(40).nullable() }).strict().nullable().optional(),
     fixerCommand: z.string().max(300).nullable().optional(),
   }).strict().optional(),
 }).strict();
@@ -38,6 +41,8 @@ export interface ForkRouteDeps {
     set(botId: string, choice: { model: string; effort?: string } | null): void;
     offers(botId: string, model: string, effort?: string): boolean | "no-bot";
   };
+  /** The AIs that can fix an update's conflicts. */
+  fixers?: Pick<ForkFixers, "choices" | "resolve" | "backups">;
   /** A template's folder as the share host built it (server/share.ts files). */
   shareFiles?(id: string): { slug: string; files: Record<string, string | Uint8Array> };
 }
@@ -53,8 +58,9 @@ export function textFiles(files: Record<string, string | Uint8Array>): Record<st
   }));
 }
 
-export function forkView(dataDir: string) {
+export function forkView(dataDir: string, fixers: FixerChoice[] = [], backups: ForkFixer[] = []) {
   const settings = readForkSettings(dataDir);
+  const chain = (fixer: ForkFixer | null, fixerBackups: ForkFixer[]) => fixerChain({ ...settings.updates, fixConflicts: true, fixer, fixerBackups }, () => true);
   return {
     build: FORK_BUILD,
     settings,
@@ -67,6 +73,11 @@ export function forkView(dataDir: string) {
     installed: readInstalled(dataDir),
     versions: listVersions(dataDir),
     log: readUpdateLog(dataDir, 8_000),
+    fixers,
+    /** What fixes conflicts while no AI is chosen: the custom command, or Claude Code. */
+    fixerDefault: chain(null, [])[0]!.name,
+    /** The fixers that take over, in order, when the chosen one's usage runs out. */
+    fixerTakesOver: chain(settings.updates.fixer, backups).slice(1).map((fixer) => fixer.name),
   };
 }
 
@@ -88,23 +99,32 @@ function forkPathAllowed(path: string, desktop: boolean): boolean {
 
 export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
   const owner = deps.owner ?? ownerOrAdmin;
+  const view = () => forkView(deps.dataDir, deps.fixers?.choices() ?? [], deps.fixers?.backups() ?? []);
+  const backups = () => (deps.fixers ? { fixerBackups: deps.fixers.backups() } : {});
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/fork" && !path.startsWith("/api/fork/")) return PASS;
     if (!forkPathAllowed(path, deps.desktop)) {
       return json(res, 404, { error: deps.desktop ? "Unknown fork route." : "The Mac app updater runs only in the desktop app. Use /api/homes/update on a server." });
     }
     if (!owner(auth)) return json(res, 403, { error: "Only the owner of this computer can see or change this." });
-    if (path === "/api/fork" && method === "GET") return json(res, 200, forkView(deps.dataDir));
+    if (path === "/api/fork" && method === "GET") return json(res, 200, view());
     if (path === "/api/fork/update" && method === "GET") return json(res, 200, { update: readUpdateStatus(deps.dataDir) });
     if (path === "/api/fork/settings" && method === "PUT") {
       const parsed = settingsPatch.safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "Send egress.mode and/or updates.nightlyCheck / updates.fixConflicts." });
+      if (!parsed.success) return json(res, 400, { error: "Send egress.mode and/or updates.nightlyCheck / updates.fixConflicts / updates.fixer / updates.fixerCommand." });
       if (parsed.data.updates?.nightlyCheck !== undefined && !deps.desktop) {
         return json(res, 400, { error: "Nightly desktop updates are only for the Mac app. Use the server update routes." });
       }
-      updateForkSettings(parsed.data, deps.dataDir);
+      const { fixer: pick, ...updates } = parsed.data.updates ?? {};
+      let fixer: ForkFixer | null | undefined = pick === null ? null : undefined;
+      if (pick) {
+        const resolved = deps.fixers?.resolve(pick) ?? { error: "Conflict fixing cannot choose an AI here." };
+        if ("error" in resolved) return json(res, 400, { error: resolved.error });
+        fixer = resolved;
+      }
+      updateForkSettings({ ...parsed.data, updates: { ...updates, ...(fixer !== undefined ? { fixer } : {}), ...backups() } }, deps.dataDir);
       if (parsed.data.updates?.nightlyCheck !== undefined) await syncNightlyJob(deps.dataDir);
-      return json(res, 200, forkView(deps.dataDir));
+      return json(res, 200, view());
     }
     if (path === "/api/fork/hosts" && method === "POST") {
       const parsed = hostChange.safeParse(await readBody(req));
@@ -115,7 +135,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
       if (parsed.data.allow) allowed.add(host);
       else allowed.delete(host);
       updateForkSettings({ egress: { allowed: [...allowed] } }, deps.dataDir);
-      return json(res, 200, forkView(deps.dataDir));
+      return json(res, 200, view());
     }
     if (path === "/api/fork/routines" && method === "GET") return json(res, 200, { routines: deps.routines?.list() ?? {} });
     const routineBot = /^\/api\/fork\/bots\/([\w-]{1,128})\/routine$/.exec(path)?.[1];
@@ -154,6 +174,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
         if (versionId !== undefined && (!VERSION_ID.test(versionId) || !listVersions(deps.dataDir).some((each) => each.id === versionId))) return json(res, 404, { error: "That version is no longer kept." });
         if (!listVersions(deps.dataDir).length) return json(res, 409, { error: "No earlier version is kept yet." });
       }
+      if (action === PREPARE_ACTION) updateForkSettings({ updates: backups() }, deps.dataDir);
       const started = await startUpdateAction(deps.dataDir, action, versionId);
       return started.started ? json(res, 202, { ok: true }) : json(res, 409, { error: started.error });
     }

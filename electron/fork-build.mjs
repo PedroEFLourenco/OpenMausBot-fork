@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { normalizeFixer, normalizeFixers } from "./fork-fixers.mjs";
+
 /** This build comes from the fork: the official binary updater stays off, and the fork's guard and updater run. */
 export const FORK_BUILD = true;
 
@@ -43,7 +45,7 @@ export function defaultForkSettings() {
   return {
     version: 1,
     egress: { mode: "auto", blockFrom: null, allowed: [] },
-    updates: { nightlyCheck: true, fixConflicts: true, fixerCommand: null, repo: null },
+    updates: { nightlyCheck: true, fixConflicts: true, fixer: null, fixerCommand: null, fixerBackups: [], repo: null },
   };
 }
 
@@ -68,8 +70,9 @@ export function normalizeForkSettings(raw) {
       nightlyCheck: typeof updates.nightlyCheck === "boolean" ? updates.nightlyCheck
         : typeof updates.nightly === "boolean" ? updates.nightly : base.updates.nightlyCheck,
       fixConflicts: typeof updates.fixConflicts === "boolean" ? updates.fixConflicts : base.updates.fixConflicts,
-      /** When set, conflict fixing runs this command instead of `claude`. Null keeps Claude Code. */
+      fixer: normalizeFixer(updates.fixer),
       fixerCommand: typeof updates.fixerCommand === "string" && updates.fixerCommand.trim() ? updates.fixerCommand.trim().slice(0, 300) : null,
+      fixerBackups: normalizeFixers(updates.fixerBackups),
       repo: typeof updates.repo === "string" && updates.repo.trim() ? updates.repo : null,
     },
   };

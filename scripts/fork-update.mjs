@@ -16,11 +16,12 @@
 // Progress goes to ~/.openmausbot/fork-update/update.log; the state to status.json beside it.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
+import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand } from "../electron/fork-fixers.mjs";
 import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -37,7 +38,7 @@ const RUNNING_APP = "OpenMausBot\\+?\\.app/Contents/MacOS/";
 const APP_EXECUTABLE = /\/OpenMausBot\+?\.app\/Contents\/MacOS\/[^/]+$/;
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
-const CLAUDE_TIMEOUT_MS = 60 * 60 * 1000;
+const FIXER_TIMEOUT_MS = 60 * 60 * 1000;
 const CHECK_WAIT_MS = 2 * 60 * 1000;
 const LOCK_SETUP_MS = 10_000;
 const BRIEF_HOLDERS = new Set(["check", "handoff"]);
@@ -51,6 +52,7 @@ const KEY_TESTS = [
   "server/checkpoints.test.ts",
   "server/fork-egress-guard.test.ts",
   "server/routes/fork.test.ts",
+  "server/fork-fixers.test.ts",
   "server/fork-routes.e2e.test.ts",
   "server/fork-transfer.e2e.test.ts",
   "src/fork/update-item.test.ts",
@@ -92,7 +94,7 @@ function run(command, args, { cwd, env, step, allowFail = false, capture = false
     });
     if (capture && (result.stderr ?? "").trim()) appendFileSync(paths.log, result.stderr);
     if (result.status !== 0 && !allowFail) throw new StepFailed(step ?? command, `${command} ${args[0] ?? ""} failed (exit ${result.status ?? result.signal})`);
-    return { code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+    return { code: result.status ?? 1, timedOut: result.error?.code === "ETIMEDOUT", stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
   } finally {
     if (fd !== null) closeSync(fd);
   }
@@ -191,26 +193,55 @@ function repoRoot() {
   return readForkSettings(dataDir).updates.repo ?? SCRIPT_ROOT;
 }
 
-function hasClaude() {
-  return run("/bin/zsh", ["-lc", "command -v claude"], { capture: true, allowFail: true }).code === 0;
+const WINDOWS = process.platform === "win32";
+const LOGIN_SHELL = existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
+
+/** Windows runs a program by name from the PATH; elsewhere a login shell gives it the person's own PATH. Security: the
+ * program and its arguments reach the shell as arguments, never as shell text it would run. */
+const launch = (program, args) => (WINDOWS ? [program, args] : [LOGIN_SHELL, ["-lc", 'exec "$@"', "fork-update", program, ...args]]);
+
+function onThisComputer(program) {
+  if (isAbsolute(program)) return existsSync(program);
+  const [command, args] = WINDOWS ? ["where", [program]] : [LOGIN_SHELL, ["-lc", 'command -v "$1"', "fork-update", program]];
+  return run(command, args, { capture: true, allowFail: true }).code === 0;
 }
 
-function fixerCommand() {
-  const command = readForkSettings(dataDir).updates.fixerCommand;
-  if (!command) return null;
-  const parts = command.trim().split(/\s+/).filter(Boolean);
-  return parts.length ? parts : null;
+/** The AIs that may fix this update, in the order they are tried: the one chosen in Settings, the custom command, then
+ * the backups. Only those whose program is on this computer; none while conflict fixing is off. */
+function fixers(settings) {
+  return fixerChain(settings.updates, (fixer) => {
+    const program = fixer.cli ?? FIXER_PROGRAMS[fixer.engine];
+    const found = onThisComputer(program);
+    if (!found) log(`${fixer.name} (${program}) was not found on this computer`);
+    return found;
+  });
 }
 
-function hasFixer() {
-  const custom = fixerCommand();
-  if (custom) return run(process.platform === "win32" ? "where" : "/bin/sh", process.platform === "win32" ? [custom[0]] : ["-lc", `command -v ${JSON.stringify(custom[0])}`], { capture: true, allowFail: true }).code === 0;
-  return hasClaude();
+const noFixerReason = (settings) => settings.updates.fixConflicts
+  ? `${fixerChain(settings.updates, () => true)[0].name} was not found on this computer. Choose another AI for conflict fixing, or merge by hand.`
+  : "Turn on conflict fixing, or merge by hand.";
+
+const usedUp = (chain) => `every AI's usage ran out (${chain.map((fixer) => fixer.name).join(", ")})`;
+
+/** The AIs that answered during this run, for the status. */
+const answeredBy = new Set();
+
+/** One AI's CLI, headless in the update worktree. Edits only; no commits, no network tools, no pushes. */
+function askFixer(fixer, cwd, prompt) {
+  const { program, args, env } = fixerCommand(fixer, prompt, cwd);
+  log(`asking ${fixer.name}${fixer.model ? ` (${fixer.model}${fixer.effort ? `, ${fixer.effort}` : ""})` : ""}`);
+  const result = run(...launch(program, args), { cwd, env, allowFail: true, capture: true, timeout: FIXER_TIMEOUT_MS });
+  appendFileSync(paths.log, result.stdout.slice(-20_000));
+  log(result.timedOut ? `${fixer.name} ran out of time` : `${fixer.name} finished with exit ${result.code}`);
+  return result;
 }
 
-/** Headless coding agent in the update worktree, with the fork's invariants as its brief. Edits only; no commits, no
- * network tools, no pushes. Uses `updates.fixerCommand` when set, otherwise Claude Code. */
-function askFixer(cwd, task) {
+const stoppedEarly = ({ fixer, run }) => `${fixer.name} stopped before it finished (${run.timedOut ? "out of time" : `exit ${run.code}`})`;
+
+/** The task for each AI in `chain` in turn, with the fork's invariants as its brief, until one answers without its usage
+ * running out; `restart` undoes the edits of one whose usage ran out. Returns that AI and its run, or null when every
+ * one's usage ran out. */
+function askFixers(chain, cwd, task, restart) {
   const prompt = [
     "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
     "rule in it. The fork's token-use change, its privacy removals, its network guard and its updater must survive;",
@@ -219,22 +250,15 @@ function askFixer(cwd, task) {
     "",
     task,
   ].join("\n");
-  const custom = fixerCommand();
-  if (custom) {
-    const code = run(custom[0], [...custom.slice(1), prompt], { cwd, allowFail: true, timeout: CLAUDE_TIMEOUT_MS }).code;
-    log(`Conflict fixer (${custom.join(" ")}) finished with exit ${code}`);
-    return code === 0;
-  }
-  const allowed = [
-    "Read", "Edit", "Write", "Grep", "Glob",
-    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
-    "Bash(pnpm typecheck:*)", "Bash(pnpm lint:*)", "Bash(pnpm i18n:check:*)", "Bash(pnpm exec vitest run:*)", "Bash(node --test:*)",
-  ].join(",");
-  // Security: the prompt carries check output, so it reaches zsh as an argument, never as shell text it would run.
-  const code = run("/bin/zsh", ["-lc", 'claude -p "$1" --permission-mode acceptEdits --allowedTools "$2"', "fork-update", prompt, allowed],
-    { cwd, allowFail: true, timeout: CLAUDE_TIMEOUT_MS }).code;
-  log(`Claude Code finished with exit ${code}`);
-  return code === 0;
+  const answer = askInTurn(chain, (each) => askFixer(each, cwd, prompt), { log: (line) => log(`${line}; the next AI takes over`), restart });
+  if (answer) answeredBy.add(answer.fixer.name);
+  return answer;
+}
+
+/** Drops every edit since the last commit; ignored files such as node_modules and the build stay. */
+function discardEdits(cwd) {
+  git(cwd, ["reset", "--hard", "--quiet"], { allowFail: true });
+  git(cwd, ["clean", "-fdq", "-e", "node_modules"], { allowFail: true });
 }
 
 function unmergedFiles(cwd) {
@@ -265,33 +289,53 @@ function prepareWorktree(repo) {
   }
 }
 
-function mergeUpstream(fixConflicts) {
+function startMerge() {
   const upstream = git(paths.work, ["rev-parse", "upstream/main"]).stdout.trim();
-  const merged = git(paths.work, ["merge", "--no-edit", "--no-ff", "-m", `Merge upstream ${upstream.slice(0, 9)} into the fork`, "upstream/main"], { allowFail: true });
-  if (merged.code === 0) return { fixedByClaude: false };
+  return git(paths.work, ["merge", "--no-edit", "--no-ff", "-m", `Merge upstream ${upstream.slice(0, 9)} into the fork`, "upstream/main"], { allowFail: true });
+}
+
+function abortMerge() {
+  git(paths.work, ["merge", "--abort"], { allowFail: true });
+  discardEdits(paths.work);
+}
+
+function mergeUpstream(settings) {
+  if (startMerge().code === 0) return false;
   const conflicts = unmergedFiles(paths.work);
   if (!conflicts.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
   log(`conflicts in ${conflicts.length} files: ${conflicts.join(", ")}`);
   setStatus({ step: "conflicts", conflicts });
-  if (!fixConflicts || !hasFixer()) {
-    git(paths.work, ["merge", "--abort"], { allowFail: true });
-    throw new StepFailed("conflicts", "The update has conflicts. Turn on conflict fixing, or merge by hand.", { state: "conflict", conflicts });
+  const chain = fixers(settings);
+  if (!chain.length) {
+    abortMerge();
+    throw new StepFailed("conflicts", `The update has conflicts. ${noFixerReason(settings)}`, { state: "conflict", conflicts });
   }
-  askFixer(paths.work, [
+  const answer = askFixers(chain, paths.work, [
     "A `git merge upstream/main` stopped with conflicts in these files:",
     ...conflicts.map((file) => `- ${file}`),
     "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
     "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
     "Run `pnpm typecheck` to check your work. Leave no conflict markers. Stage nothing; the updater commits.",
-  ].join("\n"));
-  const left = [...new Set([...unmergedFiles(paths.work).filter((file) => existsSync(join(paths.work, file)) && conflictMarkers(paths.work).includes(file)), ...conflictMarkers(paths.work)])];
+  ].join("\n"), () => {
+    abortMerge();
+    startMerge();
+  });
+  if (!answer) {
+    abortMerge();
+    throw new StepFailed("conflicts", `The update has conflicts, and ${usedUp(chain)}. Try again later, or merge by hand.`, { state: "conflict", conflicts });
+  }
+  if (answer.run.code !== 0) {
+    abortMerge();
+    throw new StepFailed("conflicts", `${stoppedEarly(answer)}; see the log.`, { state: "conflict", conflicts });
+  }
+  const left = conflictMarkers(paths.work);
   if (left.length) {
-    git(paths.work, ["merge", "--abort"], { allowFail: true });
-    throw new StepFailed("conflicts", "Claude Code could not resolve every conflict.", { state: "conflict", conflicts: left });
+    abortMerge();
+    throw new StepFailed("conflicts", `${answer.fixer.name} could not resolve every conflict.`, { state: "conflict", conflicts: left });
   }
   git(paths.work, ["add", "-A"]);
   git(paths.work, ["commit", "--no-edit", "--quiet"], { step: "merge" });
-  return { fixedByClaude: true };
+  return true;
 }
 
 const HELD_FILE = join("electron", "fork-held-hosts.json");
@@ -322,14 +366,15 @@ function holdHosts(cwd, hosts, upstream) {
   log(`held new outbound hosts (blocked until unblocked in Custom settings): ${hosts.join(", ")}`);
 }
 
-/** Claude Code makes the desktop app work with the held hosts blocked, where it calls them at all. */
-function keepWorkingWithout(cwd, hosts, fixConflicts) {
-  if (!fixConflicts || !hasFixer()) {
-    log("conflict fixing is off: the held hosts stay blocked with no code change");
+/** The chosen AI makes the desktop app work with the held hosts blocked, where it calls them at all. */
+function keepWorkingWithout(cwd, hosts, settings) {
+  const chain = fixers(settings);
+  if (!chain.length) {
+    log("no AI fixes this update: the held hosts stay blocked with no code change");
     return false;
   }
   setStatus({ step: "held hosts" });
-  askFixer(cwd, [
+  const answer = askFixers(chain, cwd, [
     `The official source now names these hosts, which the fork has not reviewed: ${hosts.join(", ")}.`,
     "They are recorded in electron/fork-held-hosts.json, and the fork's network guard refuses every request to them from",
     "the desktop app and its server, in every guard mode except off.",
@@ -339,7 +384,12 @@ function keepWorkingWithout(cwd, hosts, fixConflicts) {
     "homes, the relay and Cloudflare servers, tests) as upstream wrote it, so later merges stay clean.",
     "Never add the hosts to electron/fork-approved-hosts.json and never edit electron/fork-held-hosts.json.",
     "If nothing in the desktop app needs a change, change nothing.",
-  ].join("\n"));
+  ].join("\n"), () => discardEdits(cwd));
+  if (!answer || answer.run.code !== 0) {
+    log(`${answer ? stoppedEarly(answer) : usedUp(chain)}: the held hosts stay blocked with no code change`);
+    discardEdits(cwd);
+    return false;
+  }
   if (!git(cwd, ["status", "--porcelain"]).stdout.trim()) return false;
   git(cwd, ["add", "-A"]);
   git(cwd, ["commit", "--quiet", "-m", `Keep the app working without held hosts: ${hosts.join(", ")}`]);
@@ -366,23 +416,28 @@ function runChecks(cwd) {
   return null;
 }
 
-function checkOrRepair(cwd, fixConflicts) {
+function checkOrRepair(cwd, settings) {
   const failed = runChecks(cwd);
   if (!failed) return false;
   log(`check failed: ${failed.name}`);
-  if (!fixConflicts || !hasFixer()) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
-  askFixer(cwd, [
+  const chain = fixers(settings);
+  if (!chain.length) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
+  const answer = askFixers(chain, cwd, [
     `After merging upstream, the "${failed.name}" check fails. Its output ends with:`,
     "```", failed.output, "```",
     "Fix the cause without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
     "If upstream added a new tracker, analytics or vendor cloud call, remove or stub it instead of approving it.",
-  ].join("\n"));
+  ].join("\n"), () => discardEdits(cwd));
+  if (!answer || answer.run.code !== 0) {
+    discardEdits(cwd);
+    throw new StepFailed(failed.name, `The ${failed.name} check failed, and ${answer ? stoppedEarly(answer) : usedUp(chain)}; see the log.`);
+  }
   if (git(cwd, ["status", "--porcelain"]).stdout.trim()) {
     git(cwd, ["add", "-A"]);
     git(cwd, ["commit", "--quiet", "-m", `Keep the fork's guarantees after the upstream merge (${failed.name})`]);
   }
   const again = runChecks(cwd);
-  if (again) throw new StepFailed(again.name, `The ${again.name} check still fails after Claude Code's fix; see the log.`);
+  if (again) throw new StepFailed(again.name, `The ${again.name} check still fails after ${answer.fixer.name}'s fix; see the log.`);
   return true;
 }
 
@@ -475,20 +530,21 @@ async function prepare() {
   }
   setStatus({ step: "merge", upstream, upstreamSubject });
   prepareWorktree(repo);
-  const { fixedByClaude } = mergeUpstream(settings.updates.fixConflicts);
+  const resolved = mergeUpstream(settings);
   build(paths.work);
   const hosts = await newHosts(paths.work);
   let adapted = false;
   if (hosts.length) {
     holdHosts(paths.work, hosts, upstream);
-    adapted = keepWorkingWithout(paths.work, hosts, settings.updates.fixConflicts);
+    adapted = keepWorkingWithout(paths.work, hosts, settings);
   }
-  const repaired = checkOrRepair(paths.work, settings.updates.fixConflicts);
+  const repaired = checkOrRepair(paths.work, settings);
   const appPath = buildApp(paths.work);
   const merged = git(paths.work, ["rev-parse", "HEAD"]).stdout.trim();
   const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
   log(`ready: ${version} (${merged.slice(0, 9)}), staged at ${appPath}`);
-  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedByClaude: fixedByClaude || repaired || adapted, heldHosts: hosts, finishedAt: new Date().toISOString() });
+  const fixedBy = resolved || repaired || adapted ? [...answeredBy].join(", ") || undefined : undefined;
+  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedBy, heldHosts: hosts, finishedAt: new Date().toISOString() });
 }
 
 /** fork/main as it is, checked and built in the update worktree. */
