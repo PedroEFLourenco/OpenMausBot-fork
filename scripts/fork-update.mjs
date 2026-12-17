@@ -57,6 +57,7 @@ const KEY_TESTS = [
   "server/fork-transfer.e2e.test.ts",
   "src/fork/update-item.test.ts",
   "src/fork/ForkSettings.dom.test.ts",
+  "src/components/settings/settings-index.test.ts",
 ];
 
 const dataDir = defaultDataDir();
