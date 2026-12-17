@@ -223,11 +223,145 @@ Settings > **Custom settings** > **Network guard** has four modes:
   to their own providers, or the bots' browser windows, which visit the sites you ask them to.
 - The log keeps host names only, never paths or content: `~/.openmausbot/fork-egress.jsonl`.
 
+## Run as a server
+
+A shared server is the same Node process this repo builds (`pnpm build:server` →
+`dist-server`). Prefer a **native** install on Ubuntu, macOS or Windows. Docker
+(`scripts/fork/server-image.sh`, `deploy/fork/docker-compose.fork.yml`) is
+optional for hosts that already run containers. The Mac `.app` updater above
+stays desktop-only.
+
+### Launch from this checkout
+
+The server is this Node process, not a menu inside the desktop app. Build the
+server and the browser UI, then start it with a **way in** (`serve` accepts
+`--lan`, `--public-url`, `--domain`, `--tailscale`, and `--tunnel`; `service
+install` takes the same options). More background is in
+[self-hosting.md](../self-hosting.md).
+
+**Same private network.** Use `--lan` when every client sits on the same LAN or
+VPN as this machine. `--lan` binds plain HTTP on your private addresses and
+never accepts a connection from the public internet (each connection is held
+unless both ends are private).
+
+```bash
+pnpm install
+pnpm build:server
+pnpm exec vite build
+node dist-server/openmausbot.js serve --lan
+```
+
+The process prints a pairing link like
+`http://<private-ip>:8799/pair#code=…`. That link works only on that private
+network (the same idea as the app’s “this link works only on the same Wi-Fi”
+hint).
+
+Keep the process running. Ctrl-C stops the server, not the data under
+`~/.openmausbot` (or `OMB_DATA_DIR`).
+
+**A client outside that network.** Do not use `--lan` alone. Pick one way in that
+prints an **https** link:
+
+- `run serve --domain <host>` when DNS for that host points at this machine
+  (the CLI runs Caddy; the link is `https://<host>/pair#code=…`), or
+- `run serve --public-url https://<host>` when a proxy you already run
+  terminates TLS and forwards to the server’s loopback port, or
+- `run serve --tailscale` when both computers are on the same tailnet.
+
+From this checkout, put the same flag on `node dist-server/openmausbot.js
+serve …`. Do not publish the loopback port by itself and expect remote clients
+to reach it.
+
+### Native install and update
+
+```bash
+pnpm fork:server-prepare   # build and stage
+pnpm fork:server-install   # install into ~/.openmausbot/server-install/current and restart if a service is known
+pnpm fork:server-status
+```
+
+Override the install root with `OMB_SERVER_DIR`. The last three installs stay
+under `versions/` for `node scripts/fork/server-install.mjs rollback [id]`.
+
+After `pnpm fork:server-prepare` and `pnpm fork:server-install`, start the
+staged server (or use your systemd / launchd unit from `service install` with
+the same way-in flags):
+
+```bash
+~/.openmausbot/server-install/current/run serve --lan
+# Windows: run.cmd serve --lan
+```
+
+Use the **Same private network** and **A client outside that network** choices
+above; swap `run` / `run.cmd` for `node dist-server/openmausbot.js` when you
+serve from a checkout instead of the install tree.
+
+### Optional Docker
+
+```bash
+docker build -t openmausbot-fork:local .
+# or ship to a remote host: scripts/fork/server-image.sh user@host
+```
+
+Publish a port only when you intend clients to reach it (for example
+`18799:8799` with `OMB_LAN=1` and `OMB_PUBLIC_URL`). Never expose the loopback
+listener without a way in and pairing. Mint codes from inside the container:
+
+```bash
+docker compose exec omb openmausbot pair
+```
+
+## Connect a client to the server
+
+Every remote client (desktop app, browser, phone) must **pair**. The server
+prints one link and a one-time code when it starts with a way in, or when you
+run:
+
+```bash
+npx openmausbot pair
+# or, from this checkout after build:
+node dist-server/openmausbot.js pair
+```
+
+### Desktop app (OpenMausBot+)
+
+On the **other** computer, open **OpenMausBot+** (the client), choose **＋**
+then **Connect to another computer…**, and paste the link the server printed
+(or type the address and the one-time code in their own fields). Confirm the
+server name and connect. A one-time code is always required. A browser on the
+server machine is not a substitute for this desktop client.
+
+- Same private network: paste the `http://<private-ip>:8799/pair#code=…` link
+  from `serve --lan` (LAN-only; not reachable from the public internet).
+- Outside that network: paste the **https** link from `serve --domain`,
+  `serve --public-url`, or `serve --tailscale` — not a bare `--lan` HTTP link.
+
+### Browser
+
+1. Open the server’s `/pair` page (the same host as the pairing link), or open
+   the full link the server printed.
+2. Enter the pairing code (and the device label if asked).
+3. Click **Connect**.
+
+A tab on `http://127.0.0.1:…` that reaches a **Docker** or remote publish is
+still remote: the browser is not the container’s loopback, so it needs a code
+(mint with `openmausbot pair` or `docker compose exec … openmausbot pair`).
+
+### Email sign-in and groups
+
+If the server has a sign-in allow list (`OMB_SIGNIN_EMAILS` /
+`OMB_SIGNIN_MEMBER_EMAILS`, or Settings → People), use **Sign in with email**
+on the pair page when invited that way.
+
+On a shared server, Settings → **People** → **Groups and invites** manages
+groups and email-bound invites after you are signed in with an email.
+
 ## Files
 
 | Path | What it holds |
 |---|---|
 | `~/.openmausbot/fork.json` | The guard mode, approved hosts and update switches. |
 | `~/.openmausbot/fork-update/` | The update worktree, the staged build, the previous build, the log and the state. |
+| `~/.openmausbot/server-install/` | Native server builds: staged, current and earlier versions. |
 | `~/Library/LaunchAgents/com.openmausbot.fork-update.plist` | The nightly check, while it is on. |
 | `~/.openmausbot/fork-update/run.plist` | The one-shot launchd job (`com.openmausbot.fork-update.run`) that runs an install or a rollback. |

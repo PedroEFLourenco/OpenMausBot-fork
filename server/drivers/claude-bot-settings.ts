@@ -65,12 +65,28 @@ export function folderSettingsEnv(cwd: string, name: string, projectOnly = false
   return found;
 }
 
-/** What a turn takes from the bot's settings file: its hooks, plugins, permission rules and env. They ride in
- * OpenMausBot's own --settings file (Claude Code takes one), and Claude Code 2.1.312 drops a whole settings file when a
- * field it knows has the wrong type, so only these, each checked, come along. An env name the turn's process already
- * has keeps OpenMausBot's value. */
-export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
-  const parsed = file ? readBotSettings(file, cwd) : null;
+const BLOCKED_ENV = new Set([
+  "ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+  "NODE_OPTIONS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS",
+  "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
+  "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK",
+  "SSL_CERT_FILE", "CURL_CA_BUNDLE", "GIT_SSL_NO_VERIFY", "REQUESTS_CA_BUNDLE",
+]);
+
+/** A settings env entry must not retarget a provider, replace a credential, or change the process that runs the turn. */
+function credentialEnv(name: string): boolean {
+  const key = name.toUpperCase();
+  if (BLOCKED_ENV.has(key)) return true;
+  if (key.startsWith("ANTHROPIC_DEFAULT_") || key.startsWith("ANTHROPIC_VERTEX_") || key.startsWith("CLAUDE_CODE_USE_")) return true;
+  if (key === "ANTHROPIC_SMALL_FAST_MODEL" || key === "CLAUDE_CODE_SUBAGENT_MODEL") return true;
+  return key.includes("PASSWORD") || key.includes("PROXY") || key.includes("SECRET") || key.includes("CREDENTIAL")
+    || /(_API_KEY|_API_TOKEN|_AUTH_TOKEN|_ACCESS_KEY|_SESSION_TOKEN|_BASE_URL|_API_BASE|_TOKEN)$/.test(key);
+}
+
+/** What a turn takes from a settings object: hooks, plugins, permission rules and env. Claude Code 2.1.312 drops a
+ * whole settings file when a field it knows has the wrong type, so only these, each checked, come along. An env name
+ * the turn's process already has keeps OpenMausBot's value. */
+export function settingsFromValue(parsed: unknown, processEnv: Record<string, string | undefined>): Settings {
   if (!isObject(parsed)) return {};
   const carried: Settings = {
     hooks: entriesOf(parsed.hooks, (matchers) => Array.isArray(matchers) ? nonEmpty(matchers.filter(isMatcher)) : undefined),
@@ -79,9 +95,15 @@ export function botSettingsFor(file: string | undefined, cwd: string, processEnv
     extraKnownMarketplaces: entriesOf(parsed.extraKnownMarketplaces, (marketplace) => isObject(marketplace) ? marketplace : undefined),
     permissions: entriesOf(parsed.permissions, (rules, key) => ["allow", "ask", "deny", "additionalDirectories"].includes(key) && Array.isArray(rules)
       ? nonEmpty(rules.filter((rule) => typeof rule === "string")) : undefined),
-    env: entriesOf(parsed.env, (value, name) => typeof value === "string" && !Object.hasOwn(processEnv, name) ? value : undefined),
+    env: entriesOf(parsed.env, (value, name) => typeof value === "string" && !Object.hasOwn(processEnv, name) && !credentialEnv(name) ? value : undefined),
   };
   return Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined));
+}
+
+/** What a turn takes from the bot's settings file: its hooks, plugins, permission rules and env. They ride in
+ * OpenMausBot's own --settings file (Claude Code takes one). */
+export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
+  return settingsFromValue(file ? readBotSettings(file, cwd) : null, processEnv);
 }
 
 /** Claude Code's rule for two settings sources, `own` the later: objects merge, lists join, a value replaces. */

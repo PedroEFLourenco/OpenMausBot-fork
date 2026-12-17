@@ -68,6 +68,10 @@ export interface BotCreateRouteDeps {
   movesIn?(auth: RequestAuth): boolean;
   /** Why a move makes no bot from that place here now, or null (bot-moves.ts arrivalRefusal). */
   arrivalRefusal?(teamId: string): string | null;
+  /** A shared-server member with an email may create a bot in their own home (server/fork-homes.ts). */
+  memberHomes?(auth: RequestAuth): boolean;
+  /** After a bot is created: homes records its audience. */
+  botCreated?(bot: BotRecord, auth: RequestAuth): void;
 }
 
 const arrivingSchema = z.object({ team: z.object({ id: z.string().regex(/^[\w-]{1,128}$/u).refine(personalTeam), name: z.string().trim().min(1).max(80) }) }).strict();
@@ -142,11 +146,14 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         }
       }
       if (auth.kind === "session" && !auth.scopes.includes("admin")) {
-        if (!deps.team || auth.session.membershipAuthority !== "team" || !auth.session.email) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
+        const teamMember = Boolean(deps.team && auth.session.membershipAuthority === "team" && auth.session.email);
+        const homesMember = Boolean(deps.memberHomes?.(auth) && auth.session.email);
+        if (!teamMember && !homesMember) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
         const field = memberBotCreateViolation(body);
         if (field) return json(res, 403, { error: `forbidden: "${field}" is an admin's to set` });
         // The saved New bot defaults are an admin's choices, some of them an admin's alone to make.
         body = { ...body, useDefaults: false };
+        if (homesMember && body.visibility === undefined) body = { ...body, visibility: { people: [auth.session.email!.trim().toLowerCase()] } };
       }
       const kept = keptBotIds(body, store);
       if ("error" in kept) return json(res, kept.error.includes("already") ? 409 : 400, { error: kept.error });
@@ -294,6 +301,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           createdRoutines.push({ id: created.id, enabled: routine.enabled !== false });
           if (ownersRoutines) cloudRoutineAuthors?.wrote(created.id, ownersRoutines);
         }
+        // Before routines are switched on, so a homes failure uses the cleanup below and leaves none running.
+        deps.botCreated?.(bot, auth);
       } catch (error) {
         for (const routine of createdRoutines) routines!.remove(routine.id);
         store.deleteBot(bot.id);

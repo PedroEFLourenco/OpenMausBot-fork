@@ -74,6 +74,11 @@ LAST="$STATE/last"
 LOCK="$STATE/lock"
 LOG="$STATE/update.log"
 cd "$DIR" 2>/dev/null || { printf '%s\n' "There is no folder $DIR."; exit 4; }
+# A fork install must not pull upstream's image. Checked after --dir is the folder we are in.
+if [[ -f "$DIR/deploy/fork/docker-compose.fork.yml" || -f "$DIR/docker-compose.fork.yml" || -n "${OPENMAUSBOT_FORK:-}" ]]; then
+  echo "This server runs the fork. Update it with scripts/fork/server-image.sh." >&2
+  exit 4
+fi
 # The pin is read from .env, never from the shell that happens to run this.
 unset OMB_IMAGE
 # A rootless Podman install (deploy/podman/install.sh) runs the server as its user's own systemd service, from the Quadlet

@@ -614,6 +614,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET", "POST"], path: /^\/api\/bots\/[\w-]+\/computer\/control$/, feature: "perBotLocalVm", memberOnly: true },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/computer\/viewer-close$/, feature: "perBotLocalVm", memberOnly: true },
   { methods: ["GET"], path: /^\/api\/desktop-viewer\/local\/bot-[a-f0-9]{64}(?:\/websockify)?$/, feature: "perBotLocalVm", memberOnly: true },
+  // Shared-server homes: handlers enforce owner / group-admin / server-admin themselves (server/routes/fork-homes.ts).
+  { methods: ["GET", "POST", "PUT", "DELETE"], path: /^\/api\/homes(?:\/|$)/ },
 ];
 
 export function requiredScope(
