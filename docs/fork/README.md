@@ -203,18 +203,44 @@ stays desktop-only.
 
 ### Launch from this checkout
 
-Build once, then serve with a way in (LAN, public URL, domain, Tailscale, or
-tunnel). Details for each way in are in [self-hosting.md](../self-hosting.md).
+The server is this Node process, not a menu inside the desktop app. Build the
+server and the browser UI, then start it with a **way in** (`serve` accepts
+`--lan`, `--public-url`, `--domain`, `--tailscale`, and `--tunnel`; `service
+install` takes the same options). More background is in
+[self-hosting.md](../self-hosting.md).
+
+**Same private network.** Use `--lan` when every client sits on the same LAN or
+VPN as this machine. `--lan` binds plain HTTP on your private addresses and
+never accepts a connection from the public internet (each connection is held
+unless both ends are private).
 
 ```bash
 pnpm install
 pnpm build:server
-# example: this network only (prints a pairing link)
+pnpm exec vite build
 node dist-server/openmausbot.js serve --lan
 ```
 
-Keep that process running. Ctrl-C stops the server, not the data under
+The process prints a pairing link like
+`http://<private-ip>:8799/pair#code=…`. That link works only on that private
+network (the same idea as the app’s “this link works only on the same Wi-Fi”
+hint).
+
+Keep the process running. Ctrl-C stops the server, not the data under
 `~/.openmausbot` (or `OMB_DATA_DIR`).
+
+**A client outside that network.** Do not use `--lan` alone. Pick one way in that
+prints an **https** link:
+
+- `run serve --domain <host>` when DNS for that host points at this machine
+  (the CLI runs Caddy; the link is `https://<host>/pair#code=…`), or
+- `run serve --public-url https://<host>` when a proxy you already run
+  terminates TLS and forwards to the server’s loopback port, or
+- `run serve --tailscale` when both computers are on the same tailnet.
+
+From this checkout, put the same flag on `node dist-server/openmausbot.js
+serve …`. Do not publish the loopback port by itself and expect remote clients
+to reach it.
 
 ### Native install and update
 
@@ -227,13 +253,18 @@ pnpm fork:server-status
 Override the install root with `OMB_SERVER_DIR`. The last three installs stay
 under `versions/` for `node scripts/fork/server-install.mjs rollback [id]`.
 
-After install, run the staged server the same way (or your systemd / launchd
-unit):
+After `pnpm fork:server-prepare` and `pnpm fork:server-install`, start the
+staged server (or use your systemd / launchd unit from `service install` with
+the same way-in flags):
 
 ```bash
 ~/.openmausbot/server-install/current/run serve --lan
 # Windows: run.cmd serve --lan
 ```
+
+Use the **Same private network** and **A client outside that network** choices
+above; swap `run` / `run.cmd` for `node dist-server/openmausbot.js` when you
+serve from a checkout instead of the install tree.
 
 ### Optional Docker
 
@@ -264,14 +295,16 @@ node dist-server/openmausbot.js pair
 
 ### Desktop app (OpenMausBot+)
 
-1. Open **＋ → Connect to another computer** (wording may say **Connect to a
-   server**).
-2. Paste the pairing **link**, or type the server address and the code in their
-   own fields.
-3. Confirm the server name and connect.
+On the **other** computer, open **OpenMausBot+** (the client), choose **＋**
+then **Connect to another computer…**, and paste the link the server printed
+(or type the address and the one-time code in their own fields). Confirm the
+server name and connect. A one-time code is always required. A browser on the
+server machine is not a substitute for this desktop client.
 
-The link looks like `http://192.168.1.20:8799/pair#code=XXXX-XXXX-XXXX` (LAN) or
-an `https://…/pair#code=…` URL behind your proxy / Tailscale / tunnel.
+- Same private network: paste the `http://<private-ip>:8799/pair#code=…` link
+  from `serve --lan` (LAN-only; not reachable from the public internet).
+- Outside that network: paste the **https** link from `serve --domain`,
+  `serve --public-url`, or `serve --tailscale` — not a bare `--lan` HTTP link.
 
 ### Browser
 

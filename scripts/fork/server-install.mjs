@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Native Node server install for Ubuntu, macOS and Windows.
-// Builds dist-server on this host, keeps the last three installs for rollback, and restarts the running service.
+// Builds dist-server and the browser UI on this host, keeps the last three installs for rollback, and restarts the running service.
 // Docker shipping stays optional in scripts/fork/server-image.sh; this is the canonical path.
 //
 //   node scripts/fork/server-install.mjs prepare   build and stage (no restart)
@@ -13,14 +13,47 @@ import {
   cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "../../server/service-unit.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const DATA = process.env.OMB_DATA_DIR || join(homedir(), ".openmausbot");
 const INSTALL_ROOT = process.env.OMB_SERVER_DIR || join(DATA, "server-install");
 const KEEP = 3;
 const PLATFORM = process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux";
+
+export const STAGE_ARTIFACTS = [
+  "dist-server/index.js",
+  "dist-server/openmausbot.js",
+  "dist/index.html",
+];
+
+export function runnerName(platform = PLATFORM) {
+  return platform === "win32" ? "run.cmd" : "run";
+}
+
+/** Shell entry that forwards to dist-server/openmausbot.js so serve --lan and related CLI flags apply. */
+export function runnerBody(platform = PLATFORM) {
+  if (platform === "win32") {
+    return "@echo off\r\nsetlocal\r\nif not defined OMB_DATA_DIR set OMB_DATA_DIR=%USERPROFILE%\\.openmausbot\r\nnode \"%~dp0dist-server\\openmausbot.js\" %*\r\n";
+  }
+  return `#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+export OMB_DATA_DIR="\${OMB_DATA_DIR:-$HOME/.openmausbot}"
+exec node "$DIR/dist-server/openmausbot.js" "$@"
+`;
+}
+
+export function restartTargets(platform = PLATFORM) {
+  return {
+    launchdLabel: LAUNCHD_LABEL,
+    systemdUnit: SYSTEMD_UNIT_NAME,
+    systemdService: basename(SYSTEMD_UNIT_NAME, ".service"),
+  };
+}
 
 const paths = {
   data: DATA,
@@ -121,28 +154,30 @@ function stageId() {
   return `${stamp}-${commit}`;
 }
 
+export function assertStageArtifacts(root = ROOT) {
+  const missing = STAGE_ARTIFACTS.filter((path) => !existsSync(join(root, path)));
+  if (missing.length) {
+    throw new StepFailed("stage", `missing after build: ${missing.join(", ")}`);
+  }
+}
+
 function prepare() {
   setStatus({ state: "building", step: "build:server", message: null });
-  log(`prepare on ${PLATFORM}: building native Node server`);
+  log(`prepare on ${PLATFORM}: building native Node server and web UI`);
   run("pnpm", ["build:server"], { step: "build:server" });
-  const dist = join(ROOT, "dist-server");
-  if (!existsSync(join(dist, "index.js"))) {
-    throw new StepFailed("build:server", "dist-server/index.js is missing after the build.");
-  }
+  run("pnpm", ["exec", "vite", "build"], { step: "vite:build" });
+  assertStageArtifacts();
   rmSync(paths.ready, { recursive: true, force: true });
   mkdirSync(paths.ready, { recursive: true, mode: 0o700 });
-  cpSync(dist, join(paths.ready, "dist-server"), { recursive: true });
+  cpSync(join(ROOT, "dist-server"), join(paths.ready, "dist-server"), { recursive: true });
+  cpSync(join(ROOT, "dist"), join(paths.ready, "dist"), { recursive: true });
   const id = stageId();
   const version = packageVersion();
   const commit = gitShort();
   writeFileSync(join(paths.ready, "version.json"), `${JSON.stringify({
     id, version, commit, platform: PLATFORM, install: "node-server", savedAt: new Date().toISOString(),
   }, null, 2)}\n`);
-  // Runner entry: same Node the host already uses; no container.
-  const start = PLATFORM === "win32"
-    ? `@echo off\r\nset OMB_DATA_DIR=%OMB_DATA_DIR%\r\nnode "%~dp0dist-server\\index.js" %*\r\n`
-    : `#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec node "$DIR/dist-server/index.js" "$@"\n`;
-  writeFileSync(join(paths.ready, PLATFORM === "win32" ? "run.cmd" : "run"), start, { mode: 0o755 });
+  writeFileSync(join(paths.ready, runnerName()), runnerBody(), { mode: 0o755 });
   setStatus({ state: "ready", step: undefined, version, commit, readyId: id, message: "Native server build is ready to install." });
   log(`staged ${id} (${version}${commit ? ` · ${commit}` : ""}) in ${paths.ready}`);
 }
@@ -167,23 +202,38 @@ function adoptCurrent() {
 }
 
 function restartHint() {
+  const { launchdLabel, systemdService } = restartTargets();
   if (PLATFORM === "linux") {
-    return run("systemctl", ["--user", "restart", "openmausbot"], { allowFail: true, capture: true, step: "restart" }).status === 0
-      ? "restarted systemd user unit openmausbot"
-      : "install done; restart the openmausbot service yourself";
+    const listed = run("systemctl", ["list-unit-files", `${systemdService}.service`, "--no-legend", "--no-pager"], {
+      allowFail: true, capture: true, step: "restart",
+    });
+    const installed = (listed.stdout || "").split("\n").some((line) => line.trim().startsWith(`${systemdService}.service`));
+    if (!installed) {
+      return `install done; no ${SYSTEMD_UNIT_NAME} unit is installed`;
+    }
+    const restarted = run("sudo", ["systemctl", "restart", systemdService], { allowFail: true, capture: true, step: "restart" }).status === 0
+      || run("systemctl", ["restart", systemdService], { allowFail: true, capture: true, step: "restart" }).status === 0;
+    return restarted
+      ? `restarted systemd unit ${SYSTEMD_UNIT_NAME}`
+      : `install done; could not restart ${SYSTEMD_UNIT_NAME} (try: sudo systemctl restart ${systemdService})`;
   }
   if (PLATFORM === "darwin") {
-    return run("launchctl", ["kickstart", "-k", `gui/${process.getuid?.() ?? 501}/com.openmausbot.server`], {
+    const domain = `gui/${process.getuid?.() ?? 501}`;
+    const loaded = run("launchctl", ["print", `${domain}/${launchdLabel}`], { allowFail: true, capture: true, step: "restart" }).status === 0;
+    if (!loaded) {
+      return `install done; no LaunchAgent ${launchdLabel} is loaded`;
+    }
+    const restarted = run("launchctl", ["kickstart", "-k", `${domain}/${launchdLabel}`], {
       allowFail: true, capture: true, step: "restart",
-    }).status === 0
-      ? "restarted launchd agent com.openmausbot.server"
-      : "install done; restart the server process yourself";
+    }).status === 0;
+    return restarted
+      ? `restarted launchd agent ${launchdLabel}`
+      : `install done; could not restart ${launchdLabel}`;
   }
   return "install done; restart the Windows service or node process yourself";
 }
 
 function swapCurrentFrom(source) {
-  // adoptCurrent prunes versions/ down to KEEP, so the bytes being installed are copied aside first.
   const snapshot = join(paths.root, ".swap-snapshot");
   const previous = join(paths.root, ".swap-previous");
   rmSync(snapshot, { recursive: true, force: true });
@@ -210,7 +260,9 @@ function swapCurrentFrom(source) {
 
 function install() {
   const status = readStatus();
-  if (status.state !== "ready" || !existsSync(join(paths.ready, "dist-server", "index.js"))) {
+  const stagedServer = join(paths.ready, "dist-server", "index.js");
+  const stagedUi = join(paths.ready, "dist", "index.html");
+  if (status.state !== "ready" || !existsSync(stagedServer) || !existsSync(stagedUi)) {
     throw new StepFailed("install", "There is no prepared native server build. Run prepare first.");
   }
   setStatus({ state: "installing", step: "swap" });
@@ -258,17 +310,18 @@ const actions = {
   versions: () => console.log(JSON.stringify({ current: existsSync(paths.current) ? paths.current : null, versions: listVersions() }, null, 2)),
 };
 
-if (!actions[action]) {
-  console.error(`Unknown action "${action}". Use one of: ${Object.keys(actions).join(", ")}.`);
-  process.exit(2);
-}
-
-try {
-  await actions[action]();
-} catch (error) {
-  const step = error instanceof StepFailed ? error.step : action;
-  const message = error instanceof Error ? error.message : String(error);
-  log(`failed at ${step}: ${message}`);
-  setStatus({ state: "failed", step, message });
-  process.exitCode = 1;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!actions[action]) {
+    console.error(`Unknown action "${action}". Use one of: ${Object.keys(actions).join(", ")}.`);
+    process.exit(2);
+  }
+  try {
+    await actions[action]();
+  } catch (error) {
+    const step = error instanceof StepFailed ? error.step : action;
+    const message = error instanceof Error ? error.message : String(error);
+    log(`failed at ${step}: ${message}`);
+    setStatus({ state: "failed", step, message });
+    process.exitCode = 1;
+  }
 }
