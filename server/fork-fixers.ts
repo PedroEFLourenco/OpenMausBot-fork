@@ -126,8 +126,8 @@ export function createForkFixers(deps: ForkFixerDeps) {
       if (pick.effort !== null && !(model?.efforts ?? choice.efforts).includes(pick.effort)) return { error: `That model does not offer the ${pick.effort} effort.` };
       return { instanceId: choice.instanceId, engine: choice.engine, name: choice.name, cli: choice.cli, home: choice.home, model: model?.id ?? null, effort: pick.effort };
     },
-    /** Every AI that can fix conflicts now, in the list's order, each on its program's default model and effort: those that
-     * take over when the chosen one's usage runs out. */
+    /** Every AI that can fix conflicts now, in the list's order, each on its program's default model and effort. Unused:
+     * the updater asks only the AI chosen in Settings. */
     backups(): ForkFixer[] {
       return list().filter((choice) => !choice.reason)
         .map((choice) => ({ instanceId: choice.instanceId, engine: choice.engine, name: choice.name, cli: choice.cli, home: choice.home, model: null, effort: null }));

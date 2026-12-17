@@ -57,10 +57,12 @@ export interface FixerRun {
 }
 export const FAILURE_TAIL: number;
 export function usageExhausted(run: FixerRun): boolean;
+export function fixerLabel(fixer: RunnableFixer): string;
+export function fixerRunFailure(run: FixerRun): string;
 export function commandFixer(command: string | null | undefined): CommandFixer | null;
 export function fixerChain(
   updates: { fixConflicts: boolean; fixer: ForkFixer | null; fixerCommand?: string | null; fixerBackups?: ForkFixer[] },
   found: (fixer: RunnableFixer) => boolean,
 ): RunnableFixer[];
-export function askInTurn<Run extends FixerRun>(chain: RunnableFixer[], ask: (fixer: RunnableFixer) => Run, hooks?: { log?: (line: string) => void; restart?: () => void }): { fixer: RunnableFixer; run: Run } | null;
+export function askInTurn<Run extends FixerRun>(chain: RunnableFixer[], ask: (fixer: RunnableFixer) => Run, hooks?: { log?: (line: string) => void; restart?: () => void }): { fixer: RunnableFixer; run: Run; usageExhausted?: true } | null;
 export function fixerCommand(fixer: RunnableFixer, prompt: string, cwd: string): { program: string; args: string[]; env: Record<string, string> };

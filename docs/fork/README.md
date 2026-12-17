@@ -89,13 +89,11 @@ Appearance; search Settings for "custom" to find it.
 - Gemini CLI runs with edits approved, but the updater does not turn off its web tools, as it does for the other AIs.
   Its web search may stay on and send parts of the code in search queries. Choose another AI if that matters to you.
 - To use another program, set `updates.fixerCommand` (in `fork.json`, or with `PUT /api/fork/settings`): a command of
-  up to 300 characters. The updater runs it with the task as its last argument. It runs in place of Claude Code while
-  no AI is chosen, and after the chosen AI when one is. The updater does not limit its tools, so choose a command you
-  trust.
+  up to 300 characters. The updater runs it with the task as its last argument. It runs only while no AI is chosen,
+  in place of Claude Code. The updater does not limit its tools, so choose a command you trust.
 - When the chosen AI's usage runs out (its program fails, and its last output names a usage, credit, quota or rate
-  limit), the next AI in the list that can fix conflicts takes over the same task, on its default model and effort.
-  The updater first drops the edits of the AI whose usage ran out, so the next one starts from the same work. An AI on
-  the same account is not asked twice. When every AI's usage has run out, the update stops; try again later.
+  limit), the update stops. Official updates names the AI and model you chose and quotes the reason from its last
+  output. Try again later, or merge by hand.
 - An AI that fails for another reason, or runs out of time, does not hand the task on: the updater drops its edits and
   the update stops.
 

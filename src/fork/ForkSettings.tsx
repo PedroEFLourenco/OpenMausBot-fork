@@ -114,7 +114,7 @@ export function ForkSettings() {
     setStartedFrom({ updatedAt: update.updatedAt, at: Date.now() });
     void send(path, "POST", body);
   };
-  const updateLine = [STATE_LABEL[update.state] ?? update.state, update.message, update.version && `Version ${update.version}.`,
+  const updateLine = [STATE_LABEL[update.state] ?? update.state, update.state !== "conflict" && update.message, update.version && `Version ${update.version}.`,
     update.state === "available" && update.behind && `${update.behind} new official ${update.behind === 1 ? "commit" : "commits"}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, (update.fixedBy ?? (update.fixedByClaude && "Claude Code")) && `${update.fixedBy ?? "Claude Code"} fixed conflicts in this update.`,
     (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
@@ -135,6 +135,7 @@ export function ForkSettings() {
                 {PREPARABLE.has(update.state) && <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/prepare")}>Prepare update</button>}
               </>}
         </SettingRow>
+        {update.state === "conflict" && update.message && <SettingRow title="Why conflict fixing failed" subtitle={update.message}>{null}</SettingRow>}
         {(update.conflicts?.length ?? 0) > 0 && <SettingRow title="Files in conflict" subtitle={update.conflicts!.join(", ")}>{null}</SettingRow>}
         <SettingRow title="Check for updates every night" subtitle="At 03:30 the updater looks at the official source and tells you here and in the sidebar when an update is ready to be prepared. It never prepares or installs one.">
           <Switch checked={settings.updates.nightlyCheck} aria-label="Check for updates every night"

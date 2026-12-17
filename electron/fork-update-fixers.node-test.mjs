@@ -18,7 +18,7 @@ function git(cwd, ...args) {
   return result.stdout.trim();
 }
 
-const fixer = (instanceId, engine, cli, home = {}) => ({ instanceId, engine, name: instanceId, cli, home, model: null, effort: null });
+const fixer = (instanceId, engine, cli, home = {}, model = null) => ({ instanceId, engine, name: instanceId, cli, home, model, effort: null });
 
 /** Each fake AI tells its three tasks apart by the prompt: the merge conflict, the held host and the failed typecheck. */
 const TASK = { conflict: '*"stopped with conflicts"*', held: '*"has not reviewed"*', check: '*"check fails"*' };
@@ -84,6 +84,12 @@ function fixture({ conflict = true } = {}) {
     "esac",
   ].join("\n"));
   const broken = program("broken", 'echo half > a.txt\necho "unexpected crash" >&2\nexit 2');
+  const markers = program("markers", [
+    `case "$*" in`,
+    `  ${TASK.conflict}) printf '<<<<<<< HEAD\\nhalf\\n=======\\nofficial\\n>>>>>>> upstream\\n' > a.txt;;`,
+    "esac",
+    "exit 0",
+  ].join("\n"));
 
   const settings = (updates) => writeFileSync(join(data, "fork.json"), JSON.stringify({ version: 1, updates: { fixConflicts: true, repo: fork, ...updates } }));
   const run = () => spawnSync(process.execPath, [SCRIPT, "prepare-update"], {
@@ -94,68 +100,88 @@ function fixture({ conflict = true } = {}) {
     .filter((name) => name !== "pnpm");
   const log = () => readFileSync(forkPaths(data).log, "utf8");
   const work = forkPaths(data).work;
-  return { root, data, fork, work, out, resolves, broken, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, data, fork, work, out, resolves, broken, markers, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-test("when the chosen AI's usage runs out in each task, the next one starts from clean work and the update is ready", () => {
+test("only the chosen AI fixes conflicts, even when another AI is in fixerBackups", () => {
   const f = fixture();
   try {
-    f.settings({ fixer: fixer("codex", "codex", f.out), fixerBackups: [fixer("codex", "codex", f.out), fixer("claude", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" })] });
+    f.settings({
+      fixer: fixer("resolves", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" }),
+      fixerBackups: [fixer("used-up", "codex", f.out), fixer("grok", "grok", f.out, { GROK_HOME: "/g" })],
+    });
     f.run();
-    assert.deepEqual(f.asked(), ["used-up", "resolves", "used-up", "resolves", "used-up", "resolves"], "the same account is not asked twice");
-    assert.equal(f.log().match(/codex's usage ran out; the next AI takes over/g)?.length, 3);
-    assert.deepEqual({ state: f.status().state, fixedBy: f.status().fixedBy, heldHosts: f.status().heldHosts }, { state: "ready", fixedBy: "claude", heldHosts: [NEW_HOST] });
-    assert.deepEqual(git(f.work, "log", "--format=%s", "fork/main..HEAD", "--first-parent").split("\n"), [
-      "Keep the fork's guarantees after the upstream merge (typecheck)",
-      `Keep the app working without held hosts: ${NEW_HOST}`,
-      `Hold new upstream hosts blocked: ${NEW_HOST}`,
-      git(f.work, "log", "-1", "--format=%s", "HEAD~3"),
-    ]);
-    assert.equal(git(f.work, "rev-list", "--parents", "-n", "1", "HEAD~3").split(" ").length, 3, "the first commit is the merge");
-    assert.deepEqual(["a.txt", "held-fix.txt", "fixed.txt"].map((file) => git(f.work, "show", `HEAD:${file}`)), ["resolved", "kept", "ok"]);
-    assert.equal(git(f.work, "ls-files", "half.txt"), "", "no leftover of the AI whose usage ran out");
+    assert.deepEqual(f.asked(), ["resolves", "resolves", "resolves"], "no backup AI runs");
+    assert.equal(f.status().state, "ready");
+    assert.equal(f.status().fixedBy, "resolves");
   } finally {
     f.done();
   }
 });
 
-test("a custom command fixes the update while no AI is chosen, and hands on to the backups when its usage runs out", () => {
+test("when the chosen AI's usage runs out, the update stops and the status says why", () => {
   const f = fixture();
   try {
-    f.settings({ fixer: null, fixerCommand: `${f.out} --headless`, fixerBackups: [fixer("claude", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" })] });
+    f.settings({ fixer: fixer("codex", "codex", f.out), fixerBackups: [fixer("claude", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" })] });
     f.run();
-    assert.deepEqual(f.asked(), ["used-up", "resolves", "used-up", "resolves", "used-up", "resolves"]);
-    assert.match(f.log(), /used-up \(custom command\)'s usage ran out; the next AI takes over/);
-    assert.match(f.log(), /used-up --headless You are updating a fork/, "the task is the command's last argument");
-    assert.deepEqual({ state: f.status().state, fixedBy: f.status().fixedBy }, { state: "ready", fixedBy: "claude" });
-  } finally {
-    f.done();
-  }
-});
-
-test("when every AI's usage runs out at a conflict, the merge is undone and the status names them", () => {
-  const f = fixture();
-  try {
-    f.settings({ fixer: fixer("codex", "codex", f.out), fixerBackups: [fixer("grok", "grok", f.out, { GROK_HOME: "/g" })] });
-    f.run();
-    assert.deepEqual(f.asked(), ["used-up", "used-up"]);
+    assert.deepEqual(f.asked(), ["used-up"]);
     assert.equal(f.status().state, "conflict");
-    assert.match(f.status().message, /every AI's usage ran out \(codex, grok\)/);
+    assert.match(f.status().message, /codex could not fix conflicts because its usage, credit or rate limit ran out/);
+    assert.match(f.status().message, /usage, credit or rate limit ran out \(You've hit your usage limit/i);
     assert.equal(git(f.work, "status", "--porcelain"), "", "the merge was aborted");
   } finally {
     f.done();
   }
 });
 
-test("when every AI's usage runs out after the merge, the held host stays blocked, the failed check stops the update, and no edit is left", () => {
+test("a custom command fixes the update while no AI is chosen, and does not hand on to backups", () => {
+  const f = fixture();
+  try {
+    f.settings({ fixer: null, fixerCommand: `${f.resolves} --headless`, fixerBackups: [fixer("used-up", "codex", f.out)] });
+    f.run();
+    assert.deepEqual(f.asked().map((name) => name.split(" ")[0]), ["resolves", "resolves", "resolves"]);
+    assert.equal(f.status().state, "ready");
+  } finally {
+    f.done();
+  }
+});
+
+test("when usage runs out on a custom command, the status names it and quotes the CLI", () => {
+  const f = fixture();
+  try {
+    f.settings({ fixer: null, fixerCommand: `${f.out} --headless`, fixerBackups: [fixer("claude", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" })] });
+    f.run();
+    assert.deepEqual(f.asked().map((name) => name.split(" ")[0]), ["used-up"]);
+    assert.equal(f.status().state, "conflict");
+    assert.match(f.status().message, /usage, credit or rate limit ran out \(You've hit your usage limit/i);
+  } finally {
+    f.done();
+  }
+});
+
+test("when the chosen AI leaves conflict markers, the status names it and how many files are left", () => {
+  const f = fixture();
+  try {
+    f.settings({ fixer: fixer("markers", "codex", f.markers), fixerBackups: [fixer("grok", "grok", f.out, { GROK_HOME: "/g" })] });
+    f.run();
+    assert.deepEqual(f.asked(), ["markers"]);
+    assert.equal(f.status().state, "conflict");
+    assert.match(f.status().message, /markers could not resolve every conflict/);
+    assert.match(f.status().message, /files still have markers/);
+  } finally {
+    f.done();
+  }
+});
+
+test("when the chosen AI's usage runs out after the merge, the held host stays blocked and the failed check stops the update", () => {
   const f = fixture({ conflict: false });
   try {
     f.settings({ fixer: fixer("codex", "codex", f.out), fixerBackups: [] });
     f.run();
     assert.deepEqual(f.asked(), ["used-up", "used-up"], "one ask for the held host, one for the check");
-    assert.match(f.log(), /every AI's usage ran out \(codex\): the held hosts stay blocked with no code change/);
+    assert.match(f.log(), /could not fix conflicts because its usage, credit or rate limit ran out.*held hosts stay blocked with no code change/s);
     assert.equal(f.status().state, "failed");
-    assert.match(f.status().message, /The typecheck check failed, and every AI's usage ran out \(codex\)/);
+    assert.match(f.status().message, /typecheck check failed.*codex could not fix conflicts because its usage/i);
     assert.equal(git(f.work, "status", "--porcelain"), "", "the half-done edits are gone");
     assert.equal(git(f.work, "log", "-1", "--format=%s"), `Hold new upstream hosts blocked: ${NEW_HOST}`);
   } finally {
@@ -170,7 +196,7 @@ test("an AI that fails for another reason does not hand the task on, and its edi
     f.run();
     assert.deepEqual(f.asked(), ["broken"]);
     assert.equal(f.status().state, "conflict");
-    assert.match(f.status().message, /codex stopped before it finished \(exit 2\)/);
+    assert.match(f.status().message, /codex stopped before it finished: exit 2: unexpected crash/);
     assert.equal(git(f.work, "status", "--porcelain"), "");
   } finally {
     f.done();

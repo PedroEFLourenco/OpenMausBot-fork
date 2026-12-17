@@ -146,28 +146,52 @@ function accountKey(fixer) {
   return `${engine}\n${Object.entries(fixer.home).sort().map(([name, value]) => `${name}=${value}`).join("\n")}`;
 }
 
-/** The fixers to try, in order: the chosen AI, the custom command (Claude Code when neither is set), then each backup
- * on another account. Only those `found` on this Mac, so a missing program never hides an installed one on the same
- * account; none while conflict fixing is off. */
+/** The one fixer the updater may ask: the chosen AI with its model and effort, or while none is chosen the custom
+ * command or Claude Code on this Mac. Only when `found` on this Mac; none while conflict fixing is off. */
 export function fixerChain(updates, found) {
   if (!updates.fixConflicts) return [];
-  const first = [updates.fixer, commandFixer(updates.fixerCommand)].filter(Boolean);
+  const primary = updates.fixer
+    ? [updates.fixer]
+    : [commandFixer(updates.fixerCommand)].filter(Boolean);
+  const chain = primary.length ? primary : [DEFAULT_FIXER];
   const seen = new Set();
-  return [...(first.length ? first : [DEFAULT_FIXER]), ...(updates.fixerBackups ?? [])]
-    .filter((fixer) => !seen.has(accountKey(fixer)) && found(fixer) && seen.add(accountKey(fixer)));
+  return chain.filter((fixer) => !seen.has(accountKey(fixer)) && found(fixer) && seen.add(accountKey(fixer)));
+}
+
+/** How the updater names a fixer in status messages. */
+export function fixerLabel(fixer) {
+  const tail = [fixer.model, fixer.effort].filter(Boolean);
+  return tail.length ? `${fixer.name} (${tail.join(", ")})` : fixer.name;
+}
+
+/** A short reason from a fixer's last output, for update status messages. */
+export function fixerRunFailure({ code, timedOut = false, stdout = "", stderr = "" }) {
+  if (timedOut) return "it ran out of time";
+  if (code === 0) return "";
+  const stream = `${stderr}\n${stdout}`;
+  if (usageExhausted({ code, stdout, stderr })) {
+    const lines = stream.slice(-FAILURE_TAIL).split("\n").map((line) => line.trim()).filter(Boolean);
+    const hint = lines.at(-1);
+    return hint ? `its usage, credit or rate limit ran out (${hint})` : "its usage, credit or rate limit ran out";
+  }
+  const lines = stream.trim().slice(-FAILURE_TAIL).split("\n").map((line) => line.trim()).filter(Boolean);
+  const snippet = lines.slice(-2).join(" ");
+  return snippet ? `exit ${code}: ${snippet}` : `exit ${code}`;
 }
 
 /** Asks each fixer in `chain` in turn until one runs without its usage running out. `ask` runs one and returns its run;
  * `restart` puts the work back as it was before the next one starts. Returns the fixer that answered and its run, or
  * null when every one's usage ran out. */
 export function askInTurn(chain, ask, { log = () => {}, restart = () => {} } = {}) {
+  let last = null;
   for (const [index, fixer] of chain.entries()) {
     if (index > 0) restart();
     const run = ask(fixer);
+    last = { fixer, run };
     if (!usageExhausted(run)) return { fixer, run };
     log(`${fixer.name}'s usage ran out`);
   }
-  return null;
+  return last && usageExhausted(last.run) ? { ...last, usageExhausted: true } : null;
 }
 
 /** The program, its arguments and the environment it adds, for one headless run of `fixer` in `cwd`. Each CLI edits

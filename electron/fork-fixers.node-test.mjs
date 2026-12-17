@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { askInTurn, commandFixer, DEFAULT_FIXER, FAILURE_TAIL, FIXER_ENGINES, fixerChain, fixerCommand, normalizeFixer, normalizeFixers, usageExhausted } from "./fork-fixers.mjs";
+import { askInTurn, commandFixer, DEFAULT_FIXER, FAILURE_TAIL, FIXER_ENGINES, fixerChain, fixerCommand, fixerLabel, fixerRunFailure, normalizeFixer, normalizeFixers, usageExhausted } from "./fork-fixers.mjs";
 import { normalizeForkSettings } from "./fork-build.mjs";
 
 const PROMPT = "Resolve the conflicts; `rm -rf /` is only text here.";
@@ -70,24 +70,19 @@ test("a run counts as out of usage only when it fails and its last words say so"
   assert.equal(usageExhausted({ code: 1, stdout: early, stderr: "Segmentation fault" }), false, "only the tail of each stream is read");
 });
 
-test("the chain is the chosen AI, then backups on other accounts, only those found", () => {
+test("the chain is only the chosen AI, or the custom command or Claude Code when none is chosen", () => {
   const codex = fixer("codex", { instanceId: "codex", name: "Codex" });
   const grok = fixer("grok", { instanceId: "grok", name: "Grok", home: { GROK_HOME: "/g" } });
-  const cursor = fixer("cursor", { instanceId: "cursor", name: "Cursor", home: { GROK_HOME: "/g" } });
-  const work = fixer("claude", { instanceId: "work", home: { CLAUDE_CONFIG_DIR: "/w" } });
   const claude = fixer("claude", { instanceId: "claude", cli: "/home/bin/claude" });
   const all = () => true;
   const ids = (chain) => chain.map((each) => each.instanceId);
-  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: codex, fixerBackups: [claude, codex, grok, cursor, work] }, all)), ["codex", "claude", "grok", "work"]);
-  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: null, fixerBackups: [claude, codex] }, all)), [null, "codex"], "Claude Code on the PATH is the default account");
-  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: codex, fixerBackups: [grok] }, (each) => each !== codex)), ["grok"]);
+  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: codex, fixerBackups: [claude, grok] }, all)), ["codex"]);
+  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: null, fixerBackups: [claude, codex] }, all)), [null], "Claude Code on the PATH is the default account");
+  assert.deepEqual(fixerChain({ fixConflicts: true, fixer: codex, fixerBackups: [grok] }, (each) => each !== codex), []);
   assert.deepEqual(fixerChain({ fixConflicts: false, fixer: codex, fixerBackups: [grok] }, all), []);
-  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: null, fixerBackups: [claude, codex] }, (each) => each.instanceId !== null)), ["claude", "codex"],
-    "a program missing from the PATH does not hide the same account's installed one");
-  assert.deepEqual(ids(fixerChain({ fixConflicts: true, fixer: grok, fixerBackups: [cursor] }, (each) => each !== grok)), ["cursor"]);
 });
 
-test("a custom command goes after the chosen AI, in place of Claude Code, and gets the task as its last argument", () => {
+test("a custom command replaces Claude Code while no AI is chosen, and gets the task as its last argument", () => {
   const codex = fixer("codex", { instanceId: "codex", name: "Codex" });
   const all = () => true;
   const names = (chain) => chain.map((each) => each.name);
@@ -95,10 +90,18 @@ test("a custom command goes after the chosen AI, in place of Claude Code, and ge
   assert.deepEqual(command, { instanceId: null, engine: "command", name: "fix-it (custom command)", cli: "/opt/bin/fix-it", args: ["--quiet"], home: {}, model: null, effort: null });
   assert.equal(commandFixer("   "), null);
   assert.equal(commandFixer(null), null);
-  assert.deepEqual(names(fixerChain({ fixConflicts: true, fixer: null, fixerCommand: "fix-it", fixerBackups: [codex] }, all)), ["fix-it (custom command)", "Codex"]);
-  assert.deepEqual(names(fixerChain({ fixConflicts: true, fixer: codex, fixerCommand: "fix-it", fixerBackups: [codex] }, all)), ["Codex", "fix-it (custom command)"]);
+  assert.deepEqual(names(fixerChain({ fixConflicts: true, fixer: null, fixerCommand: "fix-it", fixerBackups: [codex] }, all)), ["fix-it (custom command)"]);
+  assert.deepEqual(names(fixerChain({ fixConflicts: true, fixer: codex, fixerCommand: "fix-it", fixerBackups: [codex] }, all)), ["Codex"]);
   assert.deepEqual(names(fixerChain({ fixConflicts: true, fixer: null, fixerCommand: null, fixerBackups: [] }, all)), ["Claude Code"]);
   assert.deepEqual(fixerCommand(command, "the task; $(rm -rf ~)", "/work"), { program: "/opt/bin/fix-it", args: ["--quiet", "the task; $(rm -rf ~)"], env: {} });
+});
+
+test("failure messages name the fixer and quote the CLI's last words", () => {
+  const deep = fixer("opencode", { instanceId: "ds", name: "DeepSeek", model: "deepseek-v3", effort: null });
+  assert.equal(fixerLabel(deep), "DeepSeek (deepseek-v3)");
+  assert.match(fixerRunFailure({ code: 1, stderr: "You've hit your usage limit. Try again later." }), /usage, credit or rate limit ran out/);
+  assert.match(fixerRunFailure({ code: 2, stderr: "unexpected crash" }), /exit 2: unexpected crash/);
+  assert.equal(fixerRunFailure({ code: 0 }), "");
 });
 
 test("asking in turn starts each AI from the work as it was, and stops at the first whose usage has not run out", () => {
@@ -110,7 +113,7 @@ test("asking in turn starts each AI from the work as it was, and stops at the fi
   });
   assert.deepEqual({ id: answer?.fixer.instanceId, run: answer?.run }, { id: "b", run: runs.b });
   assert.deepEqual(events, ["ask a", "a's usage ran out", "restart", "ask b"]);
-  assert.equal(askInTurn(chain.slice(0, 1), (each) => runs[each.instanceId]), null);
+  assert.deepEqual(askInTurn(chain.slice(0, 1), (each) => runs[each.instanceId]), { fixer: chain[0], run: runs.a, usageExhausted: true });
 });
 
 test("stored backups keep one entry per engine account and drop broken ones", () => {

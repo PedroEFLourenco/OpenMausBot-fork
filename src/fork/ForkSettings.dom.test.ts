@@ -128,9 +128,10 @@ describe("the fork's Updates settings", () => {
     expect(Object.keys(selects())).toEqual([]);
   });
 
-  it("names the AIs that take over when the chosen one's usage runs out", async () => {
+  it("says only the chosen AI fixes conflicts", async () => {
     await show("idle");
-    expect(host.textContent).toContain("If its usage runs out, the next one takes over: Codex.");
+    expect(host.textContent).toContain("Only this AI fixes conflicts, with the model and effort you choose.");
+    expect(host.textContent).not.toContain("takes over");
   });
 
   it("keeps a saved AI, model or effort that is gone visible, and says to choose again", async () => {

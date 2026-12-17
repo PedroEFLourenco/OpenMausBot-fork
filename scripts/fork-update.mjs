@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
-import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand } from "../electron/fork-fixers.mjs";
+import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerRunFailure } from "../electron/fork-fixers.mjs";
 import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -207,8 +207,8 @@ function onThisComputer(program) {
   return run(command, args, { capture: true, allowFail: true }).code === 0;
 }
 
-/** The AIs that may fix this update, in the order they are tried: the one chosen in Settings, the custom command, then
- * the backups. Only those whose program is on this computer; none while conflict fixing is off. */
+/** The one AI that may fix this update: the one chosen in Settings, or while none is chosen the custom command or
+ * Claude Code on this Mac. Only when its program is on this computer; none while conflict fixing is off. */
 function fixers(settings) {
   return fixerChain(settings.updates, (fixer) => {
     const program = fixer.cli ?? FIXER_PROGRAMS[fixer.engine];
@@ -222,7 +222,14 @@ const noFixerReason = (settings) => settings.updates.fixConflicts
   ? `${fixerChain(settings.updates, () => true)[0].name} was not found on this computer. Choose another AI for conflict fixing, or merge by hand.`
   : "Turn on conflict fixing, or merge by hand.";
 
-const usedUp = (chain) => `every AI's usage ran out (${chain.map((fixer) => fixer.name).join(", ")})`;
+const usageStopped = (fixer, run) => `${fixerLabel(fixer)} could not fix conflicts because ${fixerRunFailure(run)}. Try again later, or merge by hand.`;
+
+const usedUp = (chain) => {
+  const fixer = chain[0];
+  return fixer
+    ? `${fixerLabel(fixer)} could not fix conflicts because its usage, credit or rate limit ran out. Try again later, or merge by hand.`
+    : "No AI could fix conflicts. Turn on conflict fixing and choose an AI, or merge by hand.";
+};
 
 /** The AIs that answered during this run, for the status. */
 const answeredBy = new Set();
@@ -237,11 +244,10 @@ function askFixer(fixer, cwd, prompt) {
   return result;
 }
 
-const stoppedEarly = ({ fixer, run }) => `${fixer.name} stopped before it finished (${run.timedOut ? "out of time" : `exit ${run.code}`})`;
+const stoppedEarly = ({ fixer, run }) => `${fixerLabel(fixer)} stopped before it finished: ${fixerRunFailure(run)}`;
 
-/** The task for each AI in `chain` in turn, with the fork's invariants as its brief, until one answers without its usage
- * running out; `restart` undoes the edits of one whose usage ran out. Returns that AI and its run, or null when every
- * one's usage ran out. */
+/** Asks the fixer in `chain` with the fork's invariants as its brief. `restart` undoes its edits when usage runs out.
+ * Returns that AI and its run, or the same with `usageExhausted` when usage ran out, or null when no fixer ran. */
 function askFixers(chain, cwd, task, restart) {
   const prompt = [
     "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
@@ -251,8 +257,8 @@ function askFixers(chain, cwd, task, restart) {
     "",
     task,
   ].join("\n");
-  const answer = askInTurn(chain, (each) => askFixer(each, cwd, prompt), { log: (line) => log(`${line}; the next AI takes over`), restart });
-  if (answer) answeredBy.add(answer.fixer.name);
+  const answer = askInTurn(chain, (each) => askFixer(each, cwd, prompt), { log: (line) => log(line), restart });
+  if (answer && !answer.usageExhausted) answeredBy.add(answer.fixer.name);
   return answer;
 }
 
@@ -321,9 +327,10 @@ function mergeUpstream(settings) {
     abortMerge();
     startMerge();
   });
-  if (!answer) {
+  if (!answer || answer.usageExhausted) {
     abortMerge();
-    throw new StepFailed("conflicts", `The update has conflicts, and ${usedUp(chain)}. Try again later, or merge by hand.`, { state: "conflict", conflicts });
+    const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
+    throw new StepFailed("conflicts", `The update has conflicts. ${reason}`, { state: "conflict", conflicts });
   }
   if (answer.run.code !== 0) {
     abortMerge();
@@ -332,7 +339,10 @@ function mergeUpstream(settings) {
   const left = conflictMarkers(paths.work);
   if (left.length) {
     abortMerge();
-    throw new StepFailed("conflicts", `${answer.fixer.name} could not resolve every conflict.`, { state: "conflict", conflicts: left });
+    throw new StepFailed("conflicts", [
+      `${fixerLabel(answer.fixer)} could not resolve every conflict (${left.length} files still have markers).`,
+      fixerRunFailure(answer.run) && `Last run: ${fixerRunFailure(answer.run)}.`,
+    ].filter(Boolean).join(" "), { state: "conflict", conflicts: left });
   }
   git(paths.work, ["add", "-A"]);
   git(paths.work, ["commit", "--no-edit", "--quiet"], { step: "merge" });
@@ -386,8 +396,9 @@ function keepWorkingWithout(cwd, hosts, settings) {
     "Never add the hosts to electron/fork-approved-hosts.json and never edit electron/fork-held-hosts.json.",
     "If nothing in the desktop app needs a change, change nothing.",
   ].join("\n"), () => discardEdits(cwd));
-  if (!answer || answer.run.code !== 0) {
-    log(`${answer ? stoppedEarly(answer) : usedUp(chain)}: the held hosts stay blocked with no code change`);
+  if (!answer || answer.usageExhausted || answer.run.code !== 0) {
+    const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : answer ? stoppedEarly(answer) : usedUp(chain);
+    log(`${reason}: the held hosts stay blocked with no code change`);
     discardEdits(cwd);
     return false;
   }
@@ -429,16 +440,17 @@ function checkOrRepair(cwd, settings) {
     "Fix the cause without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
     "If upstream added a new tracker, analytics or vendor cloud call, remove or stub it instead of approving it.",
   ].join("\n"), () => discardEdits(cwd));
-  if (!answer || answer.run.code !== 0) {
+  if (!answer || answer.usageExhausted || answer.run.code !== 0) {
     discardEdits(cwd);
-    throw new StepFailed(failed.name, `The ${failed.name} check failed, and ${answer ? stoppedEarly(answer) : usedUp(chain)}; see the log.`);
+    const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : answer ? stoppedEarly(answer) : usedUp(chain);
+    throw new StepFailed(failed.name, `The ${failed.name} check failed, and ${reason}; see the log.`);
   }
   if (git(cwd, ["status", "--porcelain"]).stdout.trim()) {
     git(cwd, ["add", "-A"]);
     git(cwd, ["commit", "--quiet", "-m", `Keep the fork's guarantees after the upstream merge (${failed.name})`]);
   }
   const again = runChecks(cwd);
-  if (again) throw new StepFailed(again.name, `The ${again.name} check still fails after ${answer.fixer.name}'s fix; see the log.`);
+  if (again) throw new StepFailed(again.name, `The ${again.name} check still fails after ${fixerLabel(answer.fixer)} tried to fix it; see the log.`);
   return true;
 }
 

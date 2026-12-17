@@ -58,9 +58,9 @@ export function textFiles(files: Record<string, string | Uint8Array>): Record<st
   }));
 }
 
-export function forkView(dataDir: string, fixers: FixerChoice[] = [], backups: ForkFixer[] = []) {
+export function forkView(dataDir: string, fixers: FixerChoice[] = []) {
   const settings = readForkSettings(dataDir);
-  const chain = (fixer: ForkFixer | null, fixerBackups: ForkFixer[]) => fixerChain({ ...settings.updates, fixConflicts: true, fixer, fixerBackups }, () => true);
+  const chain = (fixer: ForkFixer | null) => fixerChain({ ...settings.updates, fixConflicts: true, fixer }, () => true);
   return {
     build: FORK_BUILD,
     settings,
@@ -75,9 +75,9 @@ export function forkView(dataDir: string, fixers: FixerChoice[] = [], backups: F
     log: readUpdateLog(dataDir, 8_000),
     fixers,
     /** What fixes conflicts while no AI is chosen: the custom command, or Claude Code. */
-    fixerDefault: chain(null, [])[0]!.name,
-    /** The fixers that take over, in order, when the chosen one's usage runs out. */
-    fixerTakesOver: chain(settings.updates.fixer, backups).slice(1).map((fixer) => fixer.name),
+    fixerDefault: chain(null)[0]!.name,
+    /** Kept for older clients; the updater asks only the AI chosen above, not other accounts. */
+    fixerTakesOver: [] as string[],
   };
 }
 
@@ -99,8 +99,7 @@ function forkPathAllowed(path: string, desktop: boolean): boolean {
 
 export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
   const owner = deps.owner ?? ownerOrAdmin;
-  const view = () => forkView(deps.dataDir, deps.fixers?.choices() ?? [], deps.fixers?.backups() ?? []);
-  const backups = () => (deps.fixers ? { fixerBackups: deps.fixers.backups() } : {});
+  const view = () => forkView(deps.dataDir, deps.fixers?.choices() ?? []);
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/fork" && !path.startsWith("/api/fork/")) return PASS;
     if (!forkPathAllowed(path, deps.desktop)) {
@@ -122,7 +121,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
         if ("error" in resolved) return json(res, 400, { error: resolved.error });
         fixer = resolved;
       }
-      updateForkSettings({ ...parsed.data, updates: { ...updates, ...(fixer !== undefined ? { fixer } : {}), ...backups() } }, deps.dataDir);
+      updateForkSettings({ ...parsed.data, updates: { ...updates, ...(fixer !== undefined ? { fixer } : {}), fixerBackups: [] } }, deps.dataDir);
       if (parsed.data.updates?.nightlyCheck !== undefined) await syncNightlyJob(deps.dataDir);
       return json(res, 200, view());
     }
@@ -174,7 +173,7 @@ export function createForkRoutes(deps: ForkRouteDeps): RouteHandler {
         if (versionId !== undefined && (!VERSION_ID.test(versionId) || !listVersions(deps.dataDir).some((each) => each.id === versionId))) return json(res, 404, { error: "That version is no longer kept." });
         if (!listVersions(deps.dataDir).length) return json(res, 409, { error: "No earlier version is kept yet." });
       }
-      if (action === PREPARE_ACTION) updateForkSettings({ updates: backups() }, deps.dataDir);
+      if (action === PREPARE_ACTION) updateForkSettings({ updates: { fixerBackups: [] } }, deps.dataDir);
       const started = await startUpdateAction(deps.dataDir, action, versionId);
       return started.started ? json(res, 202, { ok: true }) : json(res, 409, { error: started.error });
     }

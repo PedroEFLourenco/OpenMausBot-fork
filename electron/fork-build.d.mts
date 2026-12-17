@@ -9,9 +9,9 @@ export interface ForkSettings {
   egress: { mode: EgressMode; blockFrom: string | null; allowed: string[] };
   /** `nightlyCheck`: the 03:30 job looks for an official update; it never prepares one. A fork.json written before it
    * has `nightly`, read as this switch. `fixer`: the AI that fixes conflicts while `fixConflicts` is on. `fixerCommand`:
-   * a command, at most 300 characters, run with the task as its last argument; it goes after `fixer`, and in place of
-   * Claude Code when `fixer` is null. With neither, Claude Code on the PATH fixes conflicts. `fixerBackups`: the AIs
-   * that take over, in order, when the others' usage runs out; the server writes them. `repo`: the fork's source
+   * a command, at most 300 characters, run with the task as its last argument; it runs only while `fixer` is null, in
+   * place of Claude Code. With neither, Claude Code on the PATH fixes conflicts. `fixerBackups` is unused, kept for
+   * older fork.json files. `repo`: the fork's source
    * checkout, which scripts/fork-update.mjs builds from. */
   updates: { nightlyCheck: boolean; fixConflicts: boolean; fixer: ForkFixer | null; fixerCommand: string | null; fixerBackups: ForkFixer[]; repo: string | null };
 }

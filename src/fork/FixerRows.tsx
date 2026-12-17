@@ -16,8 +16,8 @@ const SELECT = "w-full max-w-[240px]";
 const effortName = (effort: string) => (isEffortLevel(effort) ? effortLabel(effort) : effort.charAt(0).toUpperCase() + effort.slice(1));
 
 /** The AI, model and effort that fix an update's conflicts; null chooses Claude Code on this Mac's PATH. */
-export function FixerRows({ fixer, choices, fallback, takesOver, choose }: {
-  fixer: ForkFixer | null; choices: FixerChoice[]; fallback: string; takesOver: string[]; choose: (pick: FixerPick | null) => void;
+export function FixerRows({ fixer, choices, fallback, choose }: {
+  fixer: ForkFixer | null; choices: FixerChoice[]; fallback: string; takesOver?: string[]; choose: (pick: FixerPick | null) => void;
 }) {
   const choice = fixer && choices.find((each) => each.instanceId === fixer.instanceId);
   const model = choice && fixer.model ? choice.models.find((each) => each.id === fixer.model) : undefined;
@@ -28,10 +28,7 @@ export function FixerRows({ fixer, choices, fallback, takesOver, choose }: {
 
   return <>
     <SettingRow title="AI for conflicts"
-      subtitle={[
-        choice?.reason ?? (gone ? `${fixer.name} is no longer set up in this app. Choose another AI.` : "Any AI set up in Settings → AI whose program runs on this Mac. It uses that program's own sign-in."),
-        !gone && !choice?.reason && takesOver.length > 0 && `If its usage runs out, the next one takes over: ${takesOver.join(", ")}.`,
-      ].filter(Boolean).join(" ")}>
+      subtitle={choice?.reason ?? (gone ? `${fixer.name} is no longer set up in this app. Choose another AI.` : "Only this AI fixes conflicts, with the model and effort you choose. It uses that program's own sign-in on this Mac.")}>
       <Select size="sm" className={SELECT} aria-label="AI for conflicts" value={fixer?.instanceId ?? ""}
         onChange={(event) => choose(event.target.value ? { instanceId: event.target.value, model: null, effort: null } : null)}>
         <option value="">{fallback === "Claude Code" ? "Claude Code on this Mac" : fallback}</option>
