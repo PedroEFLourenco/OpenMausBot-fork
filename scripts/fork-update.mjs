@@ -38,7 +38,6 @@ const RUNNING_APP = "OpenMausBot\\+?\\.app/Contents/MacOS/";
 const APP_EXECUTABLE = /\/OpenMausBot\+?\.app\/Contents\/MacOS\/[^/]+$/;
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
-const FIXER_TIMEOUT_MS = 60 * 60 * 1000;
 /** Written in the update worktree when a review pass certifies the merge; removed before the merge commit. */
 const CONFLICT_REVIEW_FILE = ".omb-conflict-review";
 const CHECK_WAIT_MS = 2 * 60 * 1000;
@@ -240,7 +239,7 @@ const answeredBy = new Set();
 function askFixer(fixer, cwd, prompt) {
   const { program, args, env } = fixerCommand(fixer, prompt, cwd);
   log(`asking ${fixer.name}${fixer.model ? ` (${fixer.model}${fixer.effort ? `, ${fixer.effort}` : ""})` : ""}`);
-  const result = run(...launch(program, args), { cwd, env, allowFail: true, capture: true, timeout: FIXER_TIMEOUT_MS });
+  const result = run(...launch(program, args), { cwd, env, allowFail: true, capture: true });
   appendFileSync(paths.log, `${result.stderr.slice(-8_000)}${result.stdout.slice(-20_000)}`);
   log(result.timedOut ? `${fixer.name} ran out of time` : `${fixer.name} finished with exit ${result.code}`);
   return result;

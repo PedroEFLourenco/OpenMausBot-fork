@@ -101,8 +101,8 @@ Appearance; search Settings for "custom" to find it.
   reviewer writes `ok` to `.omb-conflict-review` and git still shows no conflicts. If certification fails, fixing runs
   again. While this runs, Settings shows whether the updater is fixing or reviewing and the current turn number (hover
   **Working…** for the same detail).
-- An AI that fails for another reason, or runs out of time, does not hand the task on: the updater drops its edits and
-  the update stops.
+- An AI that fails for another reason does not hand the task on: the updater drops its edits and the update stops. A fix
+  or review session has no wall-clock limit; the updater does not stop it because an hour passed.
 
 Older builds send `prepare` from their **Check for updates** button and `prepare --nightly` from their nightly job.
 The updater treats both as a check: only `prepare-update` prepares. The next install, or a change to the nightly
