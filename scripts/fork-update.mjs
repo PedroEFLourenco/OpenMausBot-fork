@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
-import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerOutputTail, fixerRunFailure } from "../electron/fork-fixers.mjs";
+import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerRunFailure } from "../electron/fork-fixers.mjs";
 import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -39,8 +39,8 @@ const APP_EXECUTABLE = /\/OpenMausBot\+?\.app\/Contents\/MacOS\/[^/]+$/;
 const UPDATE_BRANCH = "fork/update";
 const SIGNING_IDENTITY = "OpenMausBot Fork";
 const FIXER_TIMEOUT_MS = 60 * 60 * 1000;
-/** How many times the chosen fixer may be asked while conflict markers or unmerged paths remain. */
-const MAX_CONFLICT_PASSES = 15;
+/** Written in the update worktree when a review pass certifies the merge; removed before the merge commit. */
+const CONFLICT_REVIEW_FILE = ".omb-conflict-review";
 const CHECK_WAIT_MS = 2 * 60 * 1000;
 const LOCK_SETUP_MS = 10_000;
 const BRIEF_HOLDERS = new Set(["check", "handoff"]);
@@ -315,17 +315,26 @@ function conflictFixBrief(files, { pass, started }) {
   ].join("\n");
 }
 
-function conflictGaveUp({ fixer, run, passes, started, left }) {
-  const parts = [
-    `${fixerLabel(fixer)} still left ${left.length} files with conflict markers after ${passes} pass${passes === 1 ? "" : "es"} (the merge started with ${started}).`,
-    left.length > 0 && `Still conflicted: ${left.slice(0, 25).join(", ")}${left.length > 25 ? ", …" : ""}.`,
-  ];
-  const tail = fixerOutputTail(run);
-  if (tail) parts.push(`The fixer's last output ended with: ${tail}`);
-  else if (run.code === 0) parts.push("The fixer exited cleanly but did not clear every marker.");
-  else parts.push(`${fixerRunFailure(run)}.`);
-  parts.push("Click Prepare update to try again, or merge by hand.");
-  return parts.filter(Boolean).join(" ");
+function conflictReviewBrief({ certifyRound, started }) {
+  return [
+    `Review pass ${certifyRound}: the fixer reported no conflict markers or unmerged paths left.`,
+    `The merge started with ${started} conflicted files. Read docs/fork/INVARIANTS.md and verify every merged change keeps the fork's`,
+    "rules and upstream behaviour together. If anything is wrong, fix it now.",
+    `If everything is correct, write exactly ok to ${CONFLICT_REVIEW_FILE} in the repo root (one line, nothing else).`,
+    "Do not stage or commit. The updater continues only after that file contains ok and git still shows no conflict markers.",
+  ].join("\n");
+}
+
+function reviewCertified(cwd) {
+  try {
+    return readFileSync(join(cwd, CONFLICT_REVIEW_FILE), "utf8").trim() === "ok";
+  } catch {
+    return false;
+  }
+}
+
+function clearConflictReview(cwd) {
+  rmSync(join(cwd, CONFLICT_REVIEW_FILE), { force: true });
 }
 
 function ensureUpstream(repo) {
@@ -372,36 +381,70 @@ function mergeUpstream(settings) {
     abortMerge();
     startMerge();
   };
-  let lastAnswer = null;
-  let passes = 0;
-  while (passes < MAX_CONFLICT_PASSES) {
-    const files = conflictFiles(paths.work);
-    if (!files.length) break;
-    passes += 1;
-    log(`conflict-fix pass ${passes}: ${files.length} files still need work`);
-    setStatus({ step: passes === 1 ? "conflicts" : `conflicts (pass ${passes})`, conflicts: files });
-    const answer = askFixers(chain, paths.work, conflictFixBrief(files, { pass: passes, started: started.length }), passes === 1 ? resetMerge : () => {});
-    if (!answer || answer.usageExhausted) {
-      abortMerge();
-      const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
-      throw new StepFailed("conflicts", `The update has conflicts. ${reason}`, { state: "conflict", conflicts: files });
+  let certifyRound = 0;
+  while (true) {
+    certifyRound += 1;
+    clearConflictReview(paths.work);
+    let passes = 0;
+    while (true) {
+      const files = conflictFiles(paths.work);
+      if (!files.length) break;
+      passes += 1;
+      log(`conflict-fix pass ${passes} (round ${certifyRound}): ${files.length} files still need work`);
+      setStatus({
+        step: certifyRound === 1 && passes === 1 ? "conflicts" : `conflicts (fix pass ${passes}, round ${certifyRound})`,
+        conflictPhase: "fixing",
+        conflictTurn: passes,
+        conflictRound: certifyRound,
+        conflicts: files,
+      });
+      const answer = askFixers(chain, paths.work, conflictFixBrief(files, { pass: passes, started: started.length }), certifyRound === 1 && passes === 1 ? resetMerge : () => {});
+      if (!answer || answer.usageExhausted) {
+        abortMerge();
+        const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
+        throw new StepFailed("conflicts", `The update has conflicts. ${reason}`, { state: "conflict", conflicts: files });
+      }
+      if (answer.run.code !== 0) {
+        abortMerge();
+        throw new StepFailed("conflicts", `${stoppedEarly(answer)}; see the log.`, { state: "conflict", conflicts: files });
+      }
+      stageCleanConflicts(paths.work);
+      const after = conflictFiles(paths.work);
+      if (!after.length) break;
+      log(`pass ${passes} finished with exit 0; ${after.length} files still conflicted — asking again`);
     }
-    if (answer.run.code !== 0) {
+    log(`conflict review ${certifyRound}: certifying the resolution`);
+    setStatus({
+      step: certifyRound === 1 ? "conflicts (review)" : `conflicts (review ${certifyRound})`,
+      conflictPhase: "reviewing",
+      conflictTurn: certifyRound,
+      conflictRound: certifyRound,
+      conflicts: started,
+    });
+    clearConflictReview(paths.work);
+    const review = askFixers(chain, paths.work, conflictReviewBrief({ certifyRound, started: started.length }), () => {});
+    if (!review || review.usageExhausted) {
       abortMerge();
-      throw new StepFailed("conflicts", `${stoppedEarly(answer)}; see the log.`, { state: "conflict", conflicts: files });
+      const reason = review?.usageExhausted ? usageStopped(review.fixer, review.run) : usedUp(chain);
+      throw new StepFailed("conflicts", `Conflict review stopped before certification finished. ${reason}`, { state: "conflict", conflicts: conflictFiles(paths.work) });
     }
-    lastAnswer = answer;
+    if (review.run.code !== 0) {
+      abortMerge();
+      throw new StepFailed("conflicts", `Conflict review stopped before certification finished: ${stoppedEarly(review)}; see the log.`, { state: "conflict", conflicts: conflictFiles(paths.work) });
+    }
     stageCleanConflicts(paths.work);
-    const after = conflictFiles(paths.work);
-    if (!after.length) break;
-    log(`pass ${passes} finished with exit 0; ${after.length} files still conflicted`);
+    const afterReview = conflictFiles(paths.work);
+    if (afterReview.length) {
+      log(`review ${certifyRound} left ${afterReview.length} conflicted files; fixing again`);
+      continue;
+    }
+    if (reviewCertified(paths.work)) {
+      log(`review ${certifyRound}: certified`);
+      break;
+    }
+    log(`review ${certifyRound}: not certified yet (missing ${CONFLICT_REVIEW_FILE}); fixing again`);
   }
-  const left = conflictFiles(paths.work);
-  if (left.length) {
-    abortMerge();
-    if (!lastAnswer) throw new StepFailed("conflicts", "The update has conflicts that were not fixed; see the log.", { state: "conflict", conflicts: left });
-    throw new StepFailed("conflicts", conflictGaveUp({ fixer: lastAnswer.fixer, run: lastAnswer.run, passes, started: started.length, left }), { state: "conflict", conflicts: left });
-  }
+  clearConflictReview(paths.work);
   git(paths.work, ["add", "-A"]);
   git(paths.work, ["commit", "--no-edit", "--quiet"], { step: "merge" });
   return true;
@@ -615,7 +658,10 @@ async function prepare() {
   const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
   log(`ready: ${version} (${merged.slice(0, 9)}), staged at ${appPath}`);
   const fixedBy = resolved || repaired || adapted ? [...answeredBy].join(", ") || undefined : undefined;
-  return setStatus({ state: "ready", step: undefined, merged, version, appPath, fixedBy, heldHosts: hosts, finishedAt: new Date().toISOString() });
+  return setStatus({
+    state: "ready", step: undefined, merged, version, appPath, fixedBy, heldHosts: hosts, finishedAt: new Date().toISOString(),
+    conflicts: undefined, conflictPhase: undefined, conflictTurn: undefined, conflictRound: undefined,
+  });
 }
 
 /** fork/main as it is, checked and built in the update worktree. */

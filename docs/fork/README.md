@@ -95,8 +95,12 @@ Appearance; search Settings for "custom" to find it.
   limit), the update stops. Official updates names the AI and model you chose and quotes the reason from its last
   output. Try again later, or merge by hand.
 - If a pass finishes but some files still have conflict markers, the updater asks the same AI again with the list that
-  remains, up to fifteen passes. If markers are still there, the status names how many passes ran, sample paths and the
-  end of the fixer's last output.
+  remains. It does not stop after a fixed number of passes: it keeps fixing until markers and unmerged paths are gone
+  or the fixer fails.
+- When fixing finishes, a separate review pass in a new session certifies the merge. Preparation continues only after the
+  reviewer writes `ok` to `.omb-conflict-review` and git still shows no conflicts. If certification fails, fixing runs
+  again. While this runs, Settings shows whether the updater is fixing or reviewing and the current turn number (hover
+  **Working…** for the same detail).
 - An AI that fails for another reason, or runs out of time, does not hand the task on: the updater drops its edits and
   the update stops.
 

@@ -21,6 +21,12 @@ export interface ForkUpdateStatus {
   version?: string;
   appPath?: string;
   conflicts?: string[];
+  /** While the updater is in merge conflict work: whether the chosen AI is fixing or certifying the resolution. */
+  conflictPhase?: "fixing" | "reviewing";
+  /** The current fix pass or review round number during conflict preparation. */
+  conflictTurn?: number;
+  /** How many fix-then-review cycles have run when conflicts need more than one certification. */
+  conflictRound?: number;
   /** While state is "installing": which action runs, so a later run can finish it if it was cut off. */
   installing?: "install" | "rollback";
   /** The saved version a rollback puts back, recorded before it starts. */

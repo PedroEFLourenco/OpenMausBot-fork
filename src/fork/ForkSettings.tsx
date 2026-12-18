@@ -55,6 +55,20 @@ const PREPARABLE = new Set<ForkUpdateStatus["state"]>(["available", "review", "c
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 const short = (commit: string | null | undefined) => (commit ? commit.slice(0, 9) : "");
 
+function conflictProgress(update: ForkUpdateStatus): string | undefined {
+  if (!update.conflictPhase) return undefined;
+  const phase = update.conflictPhase === "reviewing" ? "Reviewing merge conflicts" : "Fixing merge conflicts";
+  const turn = update.conflictTurn ?? 1;
+  const round = update.conflictRound;
+  return round && round > 1 ? `${phase} · turn ${turn} · round ${round}` : `${phase} · turn ${turn}`;
+}
+
+function workingHint(update: ForkUpdateStatus): string | undefined {
+  const progress = conflictProgress(update);
+  const step = update.step && !progress?.includes(update.step) ? update.step : undefined;
+  return [progress, step].filter(Boolean).join(" · ") || undefined;
+}
+
 function versionLine(entry: { version?: string; commit?: string | null; label?: string | null }): string {
   const kind = entry.label === "official" ? "Official app" : "Fork build";
   return `${kind} ${entry.version ?? ""}${entry.commit ? ` · ${short(entry.commit)}` : ""}`.trim();
@@ -114,7 +128,8 @@ export function ForkSettings() {
     setStartedFrom({ updatedAt: update.updatedAt, at: Date.now() });
     void send(path, "POST", body);
   };
-  const updateLine = [STATE_LABEL[update.state] ?? update.state, update.state !== "conflict" && update.message, update.version && `Version ${update.version}.`,
+  const conflictHint = conflictProgress(update);
+  const updateLine = [STATE_LABEL[update.state] ?? update.state, update.state === "running" && conflictHint, update.state !== "conflict" && update.message, update.version && `Version ${update.version}.`,
     update.state === "available" && update.behind && `${update.behind} new official ${update.behind === 1 ? "commit" : "commits"}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, (update.fixedBy ?? (update.fixedByClaude && "Claude Code")) && `${update.fixedBy ?? "Claude Code"} fixed conflicts in this update.`,
     (update.heldHosts?.length ?? 0) > 0 && `New official hosts held blocked: ${update.heldHosts!.join(", ")}.`,
@@ -129,7 +144,7 @@ export function ForkSettings() {
           {update.state === "ready"
             ? <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/install")}>Install and restart</button>
             : busy
-              ? <button type="button" className="ui-button" disabled>Working…</button>
+              ? <button type="button" className="ui-button" disabled title={workingHint(update) ?? "Preparing an update…"}>Working…</button>
               : <>
                 <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/check")}>Check for updates</button>
                 {PREPARABLE.has(update.state) && <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/prepare")}>Prepare update</button>}
@@ -141,7 +156,9 @@ export function ForkSettings() {
           <Switch checked={settings.updates.nightlyCheck} aria-label="Check for updates every night"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightlyCheck: !settings.updates.nightlyCheck } })} />
         </SettingRow>
-        <SettingRow title="Fix conflicts with AI" subtitle="When the official source conflicts with your changes, the AI you choose below resolves them on this Mac under the fork's rules. Every check must pass before a build is offered.">
+        <SettingRow title="Fix conflicts with AI"
+          subtitle="When the official source conflicts with your changes, the AI you choose below resolves them on this Mac under the fork's rules. Every check must pass before a build is offered."
+          message={update.state === "running" && conflictHint ? conflictHint : undefined}>
           <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with AI"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { fixConflicts: !settings.updates.fixConflicts } })} />
         </SettingRow>

@@ -22,6 +22,8 @@ const fixer = (instanceId, engine, cli, home = {}, model = null) => ({ instanceI
 
 /** Each fake AI tells its three tasks apart by the prompt: the merge conflict, the held host and the failed typecheck. */
 const TASK = { conflict: '*"stopped with conflicts"*', held: '*"has not reviewed"*', check: '*"check fails"*' };
+const conflictPrompt = 'echo "$*" | grep -q "stopped with conflicts" || echo "$*" | grep -q "are unmerged"';
+const reviewPrompt = 'echo "$*" | grep -q omb-conflict-review';
 
 /** A fork and an official repo, a fake pnpm whose typecheck passes only once fixed.txt says ok, and fake AI programs:
  * one that leaves half-done edits and then runs out of usage, one that does each task (and refuses to start from
@@ -77,26 +79,48 @@ function fixture({ conflict = true } = {}) {
   ].join("\n"));
   const resolves = program("resolves", [
     '[ -e half.txt ] && { echo "started from another AI\'s leftovers" >&2; exit 3; }',
-    `case "$*" in`,
-    `  ${TASK.conflict}) grep -q "^<<<<<<<" a.txt || { echo "the conflict markers are gone" >&2; exit 3; }; printf "resolved\\n" > a.txt;;`,
-    `  ${TASK.held}) echo kept > held-fix.txt;;`,
-    `  ${TASK.check}) [ -e fixed.txt ] && exit 3; echo ok > fixed.txt;;`,
-    "esac",
+    `if ${reviewPrompt}; then`,
+    '  grep -q "^resolved" a.txt || exit 3',
+    "  echo ok > .omb-conflict-review",
+    `elif ${conflictPrompt}; then`,
+    '  grep -q "^<<<<<<<" a.txt || { echo "the conflict markers are gone" >&2; exit 3; }',
+    '  printf "resolved\\n" > a.txt',
+    `elif case "$*" in ${TASK.held}) true;; *) false;; esac; then`,
+    "  echo kept > held-fix.txt",
+    `elif case "$*" in ${TASK.check}) true;; *) false;; esac; then`,
+    "  [ -e fixed.txt ] && exit 3",
+    "  echo ok > fixed.txt",
+    "fi",
   ].join("\n"));
   const broken = program("broken", 'echo half > a.txt\necho "unexpected crash" >&2\nexit 2');
   const markers = program("markers", [
-    `case "$*" in`,
-    `  ${TASK.conflict}*|*pass *of conflict fixing*)`,
-    '    if [ -f .conflict-pass ]; then printf "resolved\\n" > a.txt; exit 0; fi',
-    "    touch .conflict-pass",
-    `    printf '<<<<<<< HEAD\\nhalf\\n=======\\nofficial\\n>>>>>>> upstream\\n' > a.txt;;`,
-    `  ${TASK.held}) echo kept > held-fix.txt;;`,
-    `  ${TASK.check}) [ -e fixed.txt ] || echo ok > fixed.txt;;`,
-    "esac",
+    `if ${reviewPrompt}; then`,
+    "  echo ok > .omb-conflict-review",
+    `elif ${conflictPrompt}; then`,
+    '  if [ -f .conflict-pass ]; then printf "resolved\\n" > a.txt; exit 0; fi',
+    "  touch .conflict-pass",
+    `  printf '<<<<<<< HEAD\\nhalf\\n=======\\nofficial\\n>>>>>>> upstream\\n' > a.txt`,
+    `elif case "$*" in ${TASK.held}) true;; *) false;; esac; then`,
+    "  echo kept > held-fix.txt",
+    `elif case "$*" in ${TASK.check}) true;; *) false;; esac; then`,
+    "  [ -e fixed.txt ] || echo ok > fixed.txt",
+    "fi",
     "exit 0",
   ].join("\n"));
   const stubborn = program("stubborn", [
-    `case "$*" in ${TASK.conflict}*) printf '<<<<<<< HEAD\\nx\\n=======\\ny\\n>>>>>>> upstream\\n' > a.txt;; esac`,
+    `if ${reviewPrompt}; then`,
+    '  grep -q "^resolved" a.txt || exit 3',
+    "  echo ok > .omb-conflict-review",
+    `elif ${conflictPrompt}; then`,
+    "  n=0; [ -f .pass-count ] && n=$(cat .pass-count)",
+    "  n=$((n+1)); echo $n > .pass-count",
+    '  [ $n -ge 3 ] && printf "resolved\\n" > a.txt && exit 0',
+    `  printf '<<<<<<< HEAD\\nx\\n=======\\ny\\n>>>>>>> upstream\\n' > a.txt`,
+    `elif case "$*" in ${TASK.held}) true;; *) false;; esac; then`,
+    "  :",
+    `elif case "$*" in ${TASK.check}) true;; *) false;; esac; then`,
+    "  [ -e fixed.txt ] || echo ok > fixed.txt",
+    "fi",
     'echo "done for now" >&2',
     "exit 0",
   ].join("\n"));
@@ -121,7 +145,7 @@ test("only the chosen AI fixes conflicts, even when another AI is in fixerBackup
       fixerBackups: [fixer("used-up", "codex", f.out), fixer("grok", "grok", f.out, { GROK_HOME: "/g" })],
     });
     f.run();
-    assert.deepEqual(f.asked(), ["resolves", "resolves", "resolves"], "no backup AI runs");
+    assert.deepEqual(f.asked(), ["resolves", "resolves", "resolves", "resolves"], "no backup AI runs");
     assert.equal(f.status().state, "ready");
     assert.equal(f.status().fixedBy, "resolves");
   } finally {
@@ -149,7 +173,7 @@ test("a custom command fixes the update while no AI is chosen, and does not hand
   try {
     f.settings({ fixer: null, fixerCommand: `${f.resolves} --headless`, fixerBackups: [fixer("used-up", "codex", f.out)] });
     f.run();
-    assert.deepEqual(f.asked().map((name) => name.split(" ")[0]), ["resolves", "resolves", "resolves"]);
+    assert.deepEqual(f.asked().map((name) => name.split(" ")[0]), ["resolves", "resolves", "resolves", "resolves"]);
     assert.equal(f.status().state, "ready");
   } finally {
     f.done();
@@ -169,17 +193,15 @@ test("when usage runs out on a custom command, the status names it and quotes th
   }
 });
 
-test("when markers remain after every pass, the status lists files and quotes the fixer's output", () => {
+test("when markers remain after a pass, the updater keeps asking the same fixer until they are gone, then certifies", () => {
   const f = fixture();
   try {
     f.settings({ fixer: fixer("stubborn", "codex", f.stubborn) });
     f.run();
-    assert.match(f.log(), /conflict-fix pass 2:/, "the updater asks the same fixer again while markers remain");
-    assert.ok(f.asked().length >= 2, "the updater retries before it gives up");
-    assert.equal(f.status().state, "conflict");
-    assert.match(f.status().message, /still left \d+ files with conflict markers after \d+ passes/);
-    assert.match(f.status().message, /Still conflicted: a\.txt/);
-    assert.match(f.status().message, /last output ended with:.*done for now/);
+    assert.match(f.log(), /conflict-fix pass 2 /, "the updater asks the same fixer again while markers remain");
+    assert.equal(f.status().state, "ready");
+    assert.match(f.log(), /conflict review 1: certifying/);
+    assert.ok(f.asked().filter((name) => name === "stubborn").length >= 4, "fix passes plus a review pass");
   } finally {
     f.done();
   }

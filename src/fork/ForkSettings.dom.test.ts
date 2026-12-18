@@ -81,6 +81,16 @@ describe("the fork's Updates settings", () => {
     expect(labels(await show("ready"))).toEqual(["Install and restart", "Show"]);
   });
 
+  it("shows conflict fix and review progress while an update is preparing", async () => {
+    calls.state = "running";
+    calls.update = { conflictPhase: "reviewing", conflictTurn: 2, conflictRound: 1 };
+    await show("running");
+    const group = host.querySelector('[data-settings-block="fork-updates"]')!;
+    expect(group.textContent).toContain("Reviewing merge conflicts · turn 2");
+    const working = group.querySelector("button.ui-button[disabled]")!;
+    expect(working.getAttribute("title")).toContain("Reviewing merge conflicts");
+  });
+
   it("prepares only on the Prepare update click; every other button and switch posts something else", async () => {
     const buttons = await show("available");
     expect(buttons.filter((button) => button.getAttribute("role") === "switch")).toHaveLength(2);
