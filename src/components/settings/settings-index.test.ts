@@ -6,7 +6,7 @@ import {
   ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, visiblePages,
   type SettingsContext,
 } from "./settings-index";
-import { SETTINGS_PAGE_IDS } from "./settings-pages";
+import { isSettingsPage, SETTINGS_PAGE_IDS } from "./settings-pages";
 
 beforeEach(() => setLocale("en"));
 
@@ -276,6 +276,12 @@ describe("search", () => {
 
 it("the boot-light page list names every Settings page and no other", () => {
   expect([...SETTINGS_PAGE_IDS].sort()).toEqual(SETTINGS_PAGES.map((page) => page.id).sort());
+});
+
+it("opens Custom settings as a real page, so Settings does not call a missing legacy mapper", () => {
+  expect(isSettingsPage("custom")).toBe(true);
+  expect(resolveSettingsTarget("custom", fullContext())).toEqual({ page: "custom" });
+  expect(resolveSettingsTarget("custom", fullContext({ advanced: false }))).toEqual({ page: "custom" });
 });
 
 describe("Off the grid", () => {

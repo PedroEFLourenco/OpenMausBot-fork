@@ -95,6 +95,13 @@ describe("the Settings window", () => {
     for (const page of ["bots", "desktops", "data", "general"]) expect(advanced).toContain(page);
   });
 
+  it("opens Custom settings as its own page, without treating custom as a missing legacy name", () => {
+    const html = render("custom");
+    expect(html).toMatch(/data-settings-page-open="custom"/);
+    expect(html).toMatch(/<h2[^>]*>Custom settings<\/h2>/);
+    expect(html).not.toContain("This page hit an error.");
+  });
+
   it("keeps the rows a Simple person needs: language and notifications on This app", () => {
     fixture.advanced = false;
     const app = render("app");

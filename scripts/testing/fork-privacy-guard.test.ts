@@ -82,6 +82,7 @@ describe("the fork's privacy guarantees", () => {
     expect(read("vite.config.ts")).toMatch(/"posthog-js": .*no-analytics/);
     expect(read("src/components/settings/pages/SettingsPageBody.tsx")).toMatch(/custom: CustomSettingsPage/);
     expect(read("src/components/settings/settings-index.ts")).toMatch(/id: "custom", owner: "app"/);
+    expect(read("src/components/settings/settings-pages.ts")).toMatch(/"custom"/);
   });
 
   it("keeps routine and deep hand-offs, the reader and the economy rules wired in", () => {
