@@ -41,6 +41,7 @@ const LINES: Record<string, number> = {
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
+  "scripts/fork-update.mjs": 1065, // The fork updater keeps merge, conflict review, checks and install in one script.
   "src/components/ChatMarkdown.tsx": 1017,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
