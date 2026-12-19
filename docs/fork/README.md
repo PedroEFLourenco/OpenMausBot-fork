@@ -7,9 +7,9 @@ This fork is OpenMausBot with these changes:
 - **No data for the vendor or trackers.** No usage analytics, no hosted Cloud, no Composio broker, no `@devs` reports.
 - **A network guard.** The app reaches only hosts that the reviewed source names, the hosts you set up yourself, and
   hosts you approve.
-- **Its own updater.** It takes the official source, keeps these changes, checks them, and builds the app on your Mac.
+- **Its own updater.** It takes the official source, keeps every fork feature, checks them, and builds the app on your Mac.
 
-The rules that every update keeps are in [INVARIANTS.md](INVARIANTS.md).
+The rules that every update keeps are in [INVARIANTS.md](INVARIANTS.md). Every update keeps every feature this fork added.
 
 ## What you need
 
@@ -80,8 +80,9 @@ Appearance; search Settings for "custom" to find it.
   goes for a rollback.
 - **Check for updates every night** runs the check at 03:30. When it finds an update, Settings and the sidebar's
   account menu show it. It never prepares or installs an update.
-- **Fix conflicts with AI** lets an AI resolve a merge conflict or a failed check under the fork's rules, while you
-  prepare an update. Every check must pass again before a build is offered.
+- **Fix conflicts with AI** lets an AI keep every fork feature while you prepare an update: it reviews a clean merge,
+  resolves a merge conflict, and repairs a failed check under the fork's rules. Every check must pass again before a
+  build is offered.
 - **AI for conflicts**, **Model** and **Effort** choose that AI. The list holds the AIs set up in Settings > AI whose
   program the updater can run on this Mac: Claude Code, Codex, Gemini CLI, Grok, Cursor and OpenCode. The default is
   Claude Code on this Mac. The updater runs the program with its own sign-in. An account that signs in with a key, a
@@ -97,10 +98,11 @@ Appearance; search Settings for "custom" to find it.
 - If a pass finishes but some files still have conflict markers, the updater asks the same AI again with the list that
   remains. It does not stop after a fixed number of passes: it keeps fixing until markers and unmerged paths are gone
   or the fixer fails.
-- When fixing finishes, a separate review pass in a new session certifies the merge. Preparation continues only after the
-  reviewer writes `ok` to `.omb-conflict-review` and git still shows no conflicts. If certification fails, fixing runs
-  again. While this runs, Settings shows whether the updater is fixing or reviewing and the current turn number (hover
-  **Working…** for the same detail).
+- After a clean merge, and again when conflict fixing finishes, a separate review pass in a new session certifies that
+  every fork feature is still present. Preparation continues only after the reviewer writes `ok` to
+  `.omb-conflict-review` and git still shows no conflicts. If certification fails, fixing runs again. While this runs,
+  Settings shows whether the updater is fixing or reviewing and the current turn number (hover **Working…** for the
+  same detail).
 - An AI that fails for another reason does not hand the task on: the updater drops its edits and the update stops. A fix
   or review session has no wall-clock limit; the updater does not stop it because an hour passed.
 

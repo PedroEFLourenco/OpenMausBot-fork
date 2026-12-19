@@ -80,7 +80,8 @@ function fixture({ conflict = true } = {}) {
   const resolves = program("resolves", [
     '[ -e half.txt ] && { echo "started from another AI\'s leftovers" >&2; exit 3; }',
     `if ${reviewPrompt}; then`,
-    '  grep -q "^resolved" a.txt || exit 3',
+    '  grep -q "^<<<<<<<" a.txt && exit 3',
+    '  grep -q "^resolved" a.txt || grep -q "^official" a.txt || exit 3',
     "  echo ok > .omb-conflict-review",
     `elif ${conflictPrompt}; then`,
     '  grep -q "^<<<<<<<" a.txt || { echo "the conflict markers are gone" >&2; exit 3; }',
@@ -207,17 +208,29 @@ test("when markers remain after a pass, the updater keeps asking the same fixer 
   }
 });
 
-test("when the chosen AI's usage runs out after the merge, the held host stays blocked and the failed check stops the update", () => {
+test("a clean merge is reviewed so every fork feature is certified before the build", () => {
+  const f = fixture({ conflict: false });
+  try {
+    f.settings({ fixer: fixer("resolves", "claude", f.resolves, { CLAUDE_CONFIG_DIR: "/x" }) });
+    f.run();
+    assert.deepEqual(f.asked(), ["resolves", "resolves", "resolves"], "review, held host, then the failed check");
+    assert.match(f.log(), /merge review 1: certifying every fork feature/);
+    assert.equal(f.status().state, "ready");
+    assert.equal(f.status().fixedBy, "resolves");
+  } finally {
+    f.done();
+  }
+});
+
+test("when the chosen AI's usage runs out after a clean merge, the review stops the update", () => {
   const f = fixture({ conflict: false });
   try {
     f.settings({ fixer: fixer("codex", "codex", f.out), fixerBackups: [] });
     f.run();
-    assert.deepEqual(f.asked(), ["used-up", "used-up"], "one ask for the held host, one for the check");
-    assert.match(f.log(), /could not fix conflicts because its usage, credit or rate limit ran out.*held hosts stay blocked with no code change/s);
+    assert.deepEqual(f.asked(), ["used-up"], "the clean-merge review is the first ask");
     assert.equal(f.status().state, "failed");
-    assert.match(f.status().message, /typecheck check failed.*codex could not fix conflicts because its usage/i);
+    assert.match(f.status().message, /Merge review stopped before certification finished.*codex could not fix conflicts because its usage/i);
     assert.equal(git(f.work, "status", "--porcelain"), "", "the half-done edits are gone");
-    assert.equal(git(f.work, "log", "-1", "--format=%s"), `Hold new upstream hosts blocked: ${NEW_HOST}`);
   } finally {
     f.done();
   }

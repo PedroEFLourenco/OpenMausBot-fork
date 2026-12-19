@@ -87,10 +87,16 @@ No bot runs at Full access, and no engine runs in its own bypass mode. `server/f
 - Upstream tests that expect Full access or a bypass mode fail in this fork on purpose. Leave them as upstream wrote
   them (§8), and never bring Full access back to make them pass.
 
-## 8. Everything else follows upstream
+## 8. Every fork feature stays
 
-Keep upstream's new features, fixes and tests as upstream wrote them. Never weaken a test, a lint rule or a check to
-make an update pass.
+Every update keeps every feature this fork added. A clean merge, a conflict resolution, a held-host change and a
+failed-check repair all keep those features working with upstream's new behaviour.
+
+Keep upstream's new features, fixes and tests as upstream wrote them, unless keeping them would drop or break a fork
+feature. When a fork feature and an upstream change meet in the same code, keep both: restore the fork feature and take
+upstream's new behaviour.
+
+Never weaken a test, a lint rule or a check to make an update pass.
 
 ## 9. Shared-server homes stay scoped
 

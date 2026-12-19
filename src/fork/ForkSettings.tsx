@@ -157,7 +157,7 @@ export function ForkSettings() {
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { nightlyCheck: !settings.updates.nightlyCheck } })} />
         </SettingRow>
         <SettingRow title="Fix conflicts with AI"
-          subtitle="When the official source conflicts with your changes, the AI you choose below resolves them on this Mac under the fork's rules. Every check must pass before a build is offered."
+          subtitle="The AI you choose below keeps every fork feature when an update takes the official source, including a merge with no conflicts. Every check must pass before a build is offered."
           message={update.state === "running" && conflictHint ? conflictHint : undefined}>
           <Switch checked={settings.updates.fixConflicts} aria-label="Fix conflicts with AI"
             onClick={() => void send("/api/fork/settings", "PUT", { updates: { fixConflicts: !settings.updates.fixConflicts } })} />

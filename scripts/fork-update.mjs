@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The fork's updater: merges the official source into fork/main, keeps the fork's privacy and token changes, checks
+// The fork's updater: merges the official source into fork/main, keeps every fork feature, checks
 // them, builds the macOS app and installs it.
 //
 //   node scripts/fork-update.mjs check           fetch the official source and say whether fork/main lacks any of it
@@ -252,9 +252,9 @@ const stoppedEarly = ({ fixer, run }) => `${fixerLabel(fixer)} stopped before it
 function askFixers(chain, cwd, task, restart) {
   const prompt = [
     "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
-    "rule in it. The fork's token-use change, its privacy removals, its network guard and its updater must survive;",
-    "upstream's other changes must be kept as upstream wrote them. Never re-add analytics, PostHog, cloud.openmausbot.com",
-    "calls, the Composio broker or @devs reports. Do not commit, push, fetch, install packages or change git history.",
+    "rule in it. Keep every fork feature. Upstream's other changes must be kept as upstream wrote them, unless that would",
+    "drop or break a fork feature. Never re-add analytics, PostHog, cloud.openmausbot.com calls, the Composio broker or",
+    "@devs reports. Do not commit, push, fetch, install packages or change git history.",
     "",
     task,
   ].join("\n");
@@ -300,7 +300,7 @@ function conflictFixBrief(files, { pass, started }) {
     return [
       "A `git merge upstream/main` stopped with conflicts in these files:",
       list(files),
-      "Resolve every conflict: keep upstream's new behaviour and the fork's invariants together. Where upstream changed a",
+      "Resolve every conflict: keep upstream's new behaviour and every fork feature together. Where upstream changed a",
       "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
       "Work through the whole list. Run `pnpm typecheck` when you can. Leave no `<<<<<<<` markers.",
       "Stage nothing; the updater commits when every conflict is gone.",
@@ -317,10 +317,28 @@ function conflictFixBrief(files, { pass, started }) {
 function conflictReviewBrief({ certifyRound, started }) {
   return [
     `Review pass ${certifyRound}: the fixer reported no conflict markers or unmerged paths left.`,
-    `The merge started with ${started} conflicted files. Read docs/fork/INVARIANTS.md and verify every merged change keeps the fork's`,
-    "rules and upstream behaviour together. If anything is wrong, fix it now.",
+    `The merge started with ${started} conflicted files. Read docs/fork/INVARIANTS.md and verify every fork feature is still`,
+    "present and works with upstream's new behaviour. If a fork feature was dropped or broken, restore it now.",
     `If everything is correct, write exactly ok to ${CONFLICT_REVIEW_FILE} in the repo root (one line, nothing else).`,
     "Do not stage or commit. The updater continues only after that file contains ok and git still shows no conflict markers.",
+  ].join("\n");
+}
+
+function cleanReviewBrief({ certifyRound }) {
+  return [
+    `Review pass ${certifyRound}: the official source merged with no conflicts.`,
+    "Read docs/fork/INVARIANTS.md and verify every fork feature is still present and works with upstream's new behaviour.",
+    "If a fork feature was dropped or broken, restore it now.",
+    `If everything is correct, write exactly ok to ${CONFLICT_REVIEW_FILE} in the repo root (one line, nothing else).`,
+    "Do not stage or commit. The updater continues only after that file contains ok and git still shows no conflict markers.",
+  ].join("\n");
+}
+
+function restoreForkFeaturesBrief() {
+  return [
+    "The merge review did not certify that every fork feature is still present.",
+    "Read docs/fork/INVARIANTS.md. Restore every fork feature that is missing or broken, and keep upstream's new behaviour.",
+    "Leave no conflict markers. Stage nothing; the updater continues after the next review.",
   ].join("\n");
 }
 
@@ -365,8 +383,62 @@ function abortMerge() {
   discardEdits(paths.work);
 }
 
+function reviewCleanMerge(settings) {
+  const chain = fixers(settings);
+  if (!chain.length) {
+    log(settings.updates.fixConflicts
+      ? "no AI reviews this update: every fork feature is not certified"
+      : "conflict fixing is off: the merge is not reviewed");
+    return false;
+  }
+  let certifyRound = 0;
+  while (true) {
+    certifyRound += 1;
+    clearConflictReview(paths.work);
+    log(`merge review ${certifyRound}: certifying every fork feature`);
+    setStatus({
+      step: certifyRound === 1 ? "merge (review)" : `merge (review ${certifyRound})`,
+      conflictPhase: "reviewing",
+      conflictTurn: certifyRound,
+      conflictRound: certifyRound,
+    });
+    const review = askFixers(chain, paths.work, cleanReviewBrief({ certifyRound }), () => discardEdits(paths.work));
+    if (!review || review.usageExhausted) {
+      discardEdits(paths.work);
+      const reason = review?.usageExhausted ? usageStopped(review.fixer, review.run) : usedUp(chain);
+      throw new StepFailed("merge", `Merge review stopped before certification finished. ${reason}`, { state: "failed" });
+    }
+    if (review.run.code !== 0) {
+      discardEdits(paths.work);
+      throw new StepFailed("merge", `Merge review stopped before certification finished: ${stoppedEarly(review)}; see the log.`, { state: "failed" });
+    }
+    const afterReview = conflictFiles(paths.work);
+    if (!afterReview.length && reviewCertified(paths.work)) {
+      clearConflictReview(paths.work);
+      if (git(paths.work, ["status", "--porcelain"]).stdout.trim()) {
+        git(paths.work, ["add", "-A"]);
+        git(paths.work, ["commit", "--quiet", "-m", "Keep every fork feature after the upstream merge"]);
+      }
+      log(`merge review ${certifyRound}: certified`);
+      return true;
+    }
+    log(`merge review ${certifyRound}: not certified yet`);
+    const restore = askFixers(chain, paths.work, restoreForkFeaturesBrief(), () => discardEdits(paths.work));
+    if (!restore || restore.usageExhausted) {
+      discardEdits(paths.work);
+      const reason = restore?.usageExhausted ? usageStopped(restore.fixer, restore.run) : usedUp(chain);
+      throw new StepFailed("merge", `The update could not restore every fork feature. ${reason}`, { state: "failed" });
+    }
+    if (restore.run.code !== 0) {
+      discardEdits(paths.work);
+      throw new StepFailed("merge", `${stoppedEarly(restore)}; see the log.`, { state: "failed" });
+    }
+    stageCleanConflicts(paths.work);
+  }
+}
+
 function mergeUpstream(settings) {
-  if (startMerge().code === 0) return false;
+  if (startMerge().code === 0) return reviewCleanMerge(settings);
   const started = conflictFiles(paths.work);
   if (!started.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
   log(`conflicts in ${started.length} files: ${started.join(", ")}`);
@@ -537,7 +609,7 @@ function checkOrRepair(cwd, settings) {
   const answer = askFixers(chain, cwd, [
     `After merging upstream, the "${failed.name}" check fails. Its output ends with:`,
     "```", failed.output, "```",
-    "Fix the cause without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
+    "Fix the cause without dropping a fork feature, without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
     "If upstream added a new tracker, analytics or vendor cloud call, remove or stub it instead of approving it.",
   ].join("\n"), () => discardEdits(cwd));
   if (!answer || answer.usageExhausted || answer.run.code !== 0) {

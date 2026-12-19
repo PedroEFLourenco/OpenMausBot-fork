@@ -83,6 +83,9 @@ describe("the fork's privacy guarantees", () => {
     expect(read("src/components/settings/pages/SettingsPageBody.tsx")).toMatch(/custom: CustomSettingsPage/);
     expect(read("src/components/settings/settings-index.ts")).toMatch(/id: "custom", owner: "app"/);
     expect(read("src/components/settings/settings-pages.ts")).toMatch(/"custom"/);
+    expect(read("docs/fork/INVARIANTS.md")).toMatch(/Every update keeps every feature this fork added/);
+    expect(read("scripts/fork-update.mjs")).toMatch(/Keep every fork feature/);
+    expect(read("scripts/fork-update.mjs")).toMatch(/certifying every fork feature/);
   });
 
   it("keeps routine and deep hand-offs, the reader and the economy rules wired in", () => {
