@@ -16,6 +16,11 @@
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "api.adplug.app",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "api.cartesia.ai",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
@@ -26,9 +31,29 @@
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "api.getpoppy.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "api.hindsight.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "api.telegram.org",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "app.netlify.com",
       "heldAt": "2026-11-27",
       "upstream": "f07ef1426"
+    },
+    {
+      "host": "apple.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
     },
     {
       "host": "bakery.example.mausbot.page",
@@ -41,6 +66,21 @@
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "caldav.icloud.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "calendarmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "chatmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "connect.composio.dev",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
@@ -51,14 +91,49 @@
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "docsmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "drivemcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "getpoppy.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "gmailmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "grok.com",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "hindsight.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "huggingface.co",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "kling.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "klingai.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
     },
     {
       "host": "modelcontextprotocol.io",
@@ -76,9 +151,19 @@
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "omb-u-1.fly.dev",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "open.bigmodel.cn",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
+    },
+    {
+      "host": "people.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
     },
     {
       "host": "play.cartesia.ai",
@@ -91,14 +176,44 @@
       "upstream": "fcce0b6de"
     },
     {
+      "host": "sheetsmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "slidesmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "start.1password.com",
       "heldAt": "2026-12-11",
       "upstream": "22f1e2dd7"
     },
     {
+      "host": "t.me",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "tasksmcp.googleapis.com",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
       "host": "team-rota.netlify.app",
       "heldAt": "2026-11-27",
       "upstream": "f07ef1426"
+    },
+    {
+      "host": "ui.hindsight.ai",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
+    },
+    {
+      "host": "www.adplug.app",
+      "heldAt": "2026-12-20",
+      "upstream": "cb92e03f8"
     },
     {
       "host": "www.npmjs.com",
