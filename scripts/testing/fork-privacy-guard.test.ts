@@ -86,6 +86,8 @@ describe("the fork's privacy guarantees", () => {
     expect(read("docs/fork/INVARIANTS.md")).toMatch(/Every update keeps every feature this fork added/);
     expect(read("scripts/fork-update.mjs")).toMatch(/Keep every fork feature/);
     expect(read("scripts/fork-update.mjs")).toMatch(/certifying every fork feature/);
+    expect(read("electron/build-pointer-helper.mjs")).toMatch(/pointer-helper-\$\{arch\}/);
+    expect(read("electron/build-pointer-helper.mjs")).toMatch(/copyFileSync\(binary, slice\)/);
   });
 
   it("keeps routine and deep hand-offs, the reader and the economy rules wired in", () => {

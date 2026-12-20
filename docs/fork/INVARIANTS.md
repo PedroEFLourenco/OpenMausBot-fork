@@ -36,6 +36,8 @@ them.
   `src/components/settings/settings-pages.ts` (`SETTINGS_PAGE_IDS`), `SettingsNav.tsx` and
   `pages/SettingsPageBody.tsx` (`CustomSettingsPage`), with its label in every catalog.
 - Each install keeps the builds it replaces in `~/.openmausbot/fork-update/versions` (the last 3) for a rollback.
+- The Mac pointer helper is universal: `electron/build-pointer-helper.mjs` copies each `--arch` build to
+  `pointer-helper-<arch>` before `lipo` joins them, because SwiftPM writes every architecture into the same folder.
 
 ## 4. Token use stays low
 
