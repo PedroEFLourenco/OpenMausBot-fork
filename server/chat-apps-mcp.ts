@@ -19,6 +19,7 @@ import { redactSecretsInText } from "./redact.ts";
 import type { McpRpcAnswer, McpRpcRequest } from "./routes/chat-apps.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import type { GateServers } from "./connector-gate.ts";
+import { egressAllows } from "./fork-egress-guard.ts";
 
 export const APP_RESOURCE_CACHE_MS = 10 * 60_000;
 const STARTUP_PROBE_DELAY_MS = 20_000;
@@ -443,7 +444,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
       if (closed || deps.personMcp?.().includes(name)) return;
       const stored = storedServer(name, deps.storedServers()[name]);
       if (!stored?.enabled || stored.apps === false || stored.runsOn) return;
-      if (isRemoteMcpServer(stored) && deps.oauth.authState(name, stored.url) === "needs-sign-in") return;
+      if (isRemoteMcpServer(stored) && (!egressAllows(stored.url) || deps.oauth.authState(name, stored.url) === "needs-sign-in")) return;
       await deps.keys?.warm(name, stored);
       const keyed = deps.keys ? deps.keys.resolve(name, stored) : { ok: true as const, server: stored };
       if (!keyed.ok) return;
@@ -473,7 +474,7 @@ export function createChatAppsMcp(deps: ChatAppsMcpDeps): ChatAppsMcp {
   const startup = deps.startupProbes === false ? undefined : setTimeout(() => {
     for (const [name, raw] of Object.entries(deps.storedServers())) {
       const stored = storedServer(name, raw);
-      if (stored?.enabled && stored.apps !== false && !stored.runsOn && isRemoteMcpServer(stored) && catalog.stale(name, stored)) probeStale(name);
+      if (stored?.enabled && stored.apps !== false && !stored.runsOn && isRemoteMcpServer(stored) && egressAllows(stored.url) && catalog.stale(name, stored)) probeStale(name);
     }
   }, STARTUP_PROBE_DELAY_MS);
   startup?.unref?.();

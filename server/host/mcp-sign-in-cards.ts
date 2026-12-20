@@ -16,6 +16,7 @@ import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin, type Reques
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import { appLabel } from "../team-connections.ts";
 import { runsElsewhere } from "./mcp-config.ts";
+import { egressAllows } from "../fork-egress-guard.ts";
 
 interface CardStore {
   messagesFor(threadId: string): readonly Message[];
@@ -157,6 +158,7 @@ export function createMcpSignInCards(deps: McpSignInCardDeps) {
     if (denied) return { status: 409, body: { error: denied } };
     const server = current(name);
     if ("reason" in server) return unreachable(threadId, card, server);
+    if (!egressAllows(server.url)) return unreachable(threadId, card, { status: 409, reason: () => "Its server is blocked by the network guard right now." });
     const browser = browserFor(auth, req, label, language);
     if ("error" in browser) return { status: browser.status, body: { error: browser.error } };
     // Paste-back needs the address bar of the browser that signed in, which only Settings asks for. A browser elsewhere
@@ -184,7 +186,10 @@ export function createMcpSignInCards(deps: McpSignInCardDeps) {
       cancel(name, threadId, card.id);
       return { status: 409, body: { error: serverLine(language, "server.mcp.signIn.inSettings") } };
     }
-    if (started.phase !== "waiting" || !started.authorizationUrl) return { status: 409, body: { error: "This sign-in has ended. Start again." } };
+    if (started.phase !== "waiting" || !started.authorizationUrl) {
+      if (!egressAllows(server.url)) return unreachable(threadId, card, { status: 409, reason: () => "Its server is blocked by the network guard right now." });
+      return { status: 409, body: { error: "This sign-in has ended. Start again." } };
+    }
     patch(threadId, card.id, { status: "authorizing", error: undefined });
     return { status: 200, body: { url: started.authorizationUrl } };
   }

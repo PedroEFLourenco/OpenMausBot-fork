@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.ts";
 import type { McpServerSpec } from "../contracts.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import type { CaptureTurn } from "../memory-capture.ts";
+import { egressAllows, isEgressBlocked } from "../fork-egress-guard.ts";
 
 export const HINDSIGHT_API = "https://api.hindsight.ai";
 /** Not `hindsight`: the Apps card's sign-in entry has that name. */
@@ -51,7 +52,7 @@ export const bankFor = (botId: string) => `mausbot-${botId.replace(/[^A-Za-z0-9_
 /** The key to call Hindsight with: none while it is off, has no key, or Hindsight refused the key. */
 export function activeHindsightKey(settings: Settings): string | null {
   const key = settings?.key?.trim();
-  return settings?.enabled === true && key && !keyRejected(hindsightApi(), key) ? key : null;
+  return settings?.enabled === true && key && egressAllows(hindsightApi()) && !keyRejected(hindsightApi(), key) ? key : null;
 }
 
 export function hindsightStatus(settings: Settings): HindsightStatus {
@@ -75,10 +76,12 @@ const skipped = (what: string, detail: string) => console.warn(`hindsight: ${wha
 
 /** Before a key is saved: one free read of the key's banks. Out of credits is still a working key. */
 export async function checkHindsightKey(key: string, fetchImpl: Fetch = fetch): Promise<HindsightKeyCheck> {
+  if (!egressAllows(hindsightApi())) return { ok: true };
   let response: Response;
   try {
     response = await call(key.trim(), "/v1/default/banks", { method: "GET" }, CHECK_MS, fetchImpl);
-  } catch {
+  } catch (error) {
+    if (isEgressBlocked(error)) return { ok: true };
     return { ok: false, reason: "unreachable", message: "Couldn't reach Hindsight. Check this computer's connection and try again." };
   }
   if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", message: "Hindsight didn't accept this key. Copy it again from ui.hindsight.ai/connect." };
@@ -111,7 +114,7 @@ export function renderHindsightMemories(results: unknown): string {
  * or Hindsight is slow or failing. */
 export async function recallHindsight(key: string | null, bot: { id: string; memoryEnabled?: boolean }, message: string, fetchImpl: Fetch = fetch): Promise<string> {
   const query = message.trim().slice(0, QUERY_MAX_CHARS);
-  if (!key || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS) return "";
+  if (!key || bot.memoryEnabled === false || query.length < QUERY_MIN_CHARS || !egressAllows(hindsightApi())) return "";
   const botId = bot.id;
   try {
     const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(botId))}/memories/recall`,
@@ -124,7 +127,7 @@ export async function recallHindsight(key: string | null, bot: { id: string; mem
     const body = await response.json() as { results?: unknown };
     return renderHindsightMemories(body?.results);
   } catch (error) {
-    skipped(`recall for ${botId}`, error instanceof Error ? error.message : String(error));
+    if (!isEgressBlocked(error)) skipped(`recall for ${botId}`, error instanceof Error ? error.message : String(error));
     return "";
   }
 }
@@ -137,18 +140,18 @@ export function exchangeContent(turn: Pick<CaptureTurn, "person" | "bot" | "room
 
 /** Keeps the exchange in the bot's bank, queued on Hindsight's side; nothing while Hindsight is off or the bot's memory is. Never throws. */
 export async function retainHindsight(key: string | null, bot: { id: string; name: string; memoryEnabled?: boolean }, turn: Pick<CaptureTurn, "person" | "bot" | "room">, at: Date, fetchImpl: Fetch = fetch): Promise<void> {
-  if (!key || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length)) return;
+  if (!key || bot.memoryEnabled === false || !turn.bot.trim() || !(turn.person.trim() || turn.room?.length) || !egressAllows(hindsightApi())) return;
   const item = { content: exchangeContent(turn, bot.name), context: `MausBot conversation with ${bot.name}`, timestamp: at.toISOString() };
   try {
     const response = await call(key, `/v1/default/banks/${encodeURIComponent(bankFor(bot.id))}/memories`, { method: "POST", body: { items: [item], async: true } }, RETAIN_MS, fetchImpl);
     if (!response.ok) skipped(`retain for ${bot.id}`, `HTTP ${response.status}`);
   } catch (error) {
-    skipped(`retain for ${bot.id}`, error instanceof Error ? error.message : String(error));
+    if (!isEgressBlocked(error)) skipped(`retain for ${bot.id}`, error instanceof Error ? error.message : String(error));
   }
 }
 
 /** Hindsight's MCP tools on the bot's own bank, for a bot whose memory is on. Built per turn, never saved to config. */
 export function hindsightMcpServers(key: string | null, bot: { id: string; memoryEnabled?: boolean }): Record<string, McpServerSpec> {
-  if (!key || bot.memoryEnabled === false) return {};
+  if (!key || bot.memoryEnabled === false || !egressAllows(hindsightApi())) return {};
   return { [HINDSIGHT_MCP_SERVER]: { type: "http", url: `${hindsightApi()}/mcp/${encodeURIComponent(bankFor(bot.id))}/`, headers: { Authorization: `Bearer ${key}` } } };
 }

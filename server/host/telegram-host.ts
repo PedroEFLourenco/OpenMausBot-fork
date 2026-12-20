@@ -182,6 +182,7 @@ export function createTelegramHost(deps: MessagingDeps & {
         else return json(res, 400, { error: "unavailable" });
       } else return json(res, 405, { error: "unavailable" });
     } catch (error) {
+      if (error instanceof TelegramError && error.egressBlocked) return json(res, 200, telegram.status(person));
       return json(res, 400, { error: error instanceof TelegramError ? error.issue : "network" });
     }
     return json(res, 200, telegram.status(person));

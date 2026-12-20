@@ -11,6 +11,7 @@ import type { BusyFlag } from "../routes/config.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { McpKeys } from "../vault/mcp-keys.ts";
 import type { TeamConnectionsHost } from "./team-connections-host.ts";
+import { egressAllows } from "../fork-egress-guard.ts";
 
 export interface McpConfigDeps {
   cfg: Pick<AppConfig, "mcpServers" | "postiz">;
@@ -248,6 +249,9 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       if (!parsed.ok) return { status: 400, error: parsed.error };
       const { runsOn } = parsed.server;
       if (runsOn) return deps.testElsewhere ? deps.testElsewhere(name, { ...parsed.server, runsOn }, lender ?? null, signal) : { status: 409, error: runsElsewhere(runsOn) };
+      if (isRemoteMcpServer(parsed.server) && !egressAllows(parsed.server.url)) {
+        return { status: 200, body: { ok: false, reason: "unreachable", error: "Could not reach this address. Check the URL and your network." } };
+      }
       if (mcpProbesInFlight >= MAX_CONCURRENT_MCP_PROBES) {
         return { status: 429, error: "Two MCP connection tests are already running." };
       }

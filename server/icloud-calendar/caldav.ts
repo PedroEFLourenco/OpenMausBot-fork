@@ -3,10 +3,12 @@
 // addresses on icloud.com; every request reaches public addresses only (publicFetch).
 import { randomUUID } from "node:crypto";
 import { publicFetch } from "../host/routine-script-fetch.ts";
+import { egressAllows, isEgressBlocked } from "../fork-egress-guard.ts";
 import { editEvent, type ICalChanges, type ICalEvent, type ICalNewEvent, parseEvents, utcStamp, writeEvent } from "./ical.ts";
 import { childNamed, childrenNamed, encodeXml, parseXml, type XmlNode } from "./xml.ts";
 
 export const ICLOUD_CALDAV_ORIGIN = "https://caldav.icloud.com";
+export const ICLOUD_CALDAV_BLOCKED = "iCloud Calendar can't be reached through the network guard right now.";
 const REQUEST_MS = 30_000;
 const ANSWER_BYTES = 8 * 1024 * 1024;
 
@@ -89,6 +91,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
 
   async function exchange(url: URL, method: string, headers: Record<string, string>, body: string, signal: AbortSignal | undefined): Promise<{ status: number; body: string }> {
     if (!trusted(url)) throw new CalDavError("server", notICloud(url));
+    if (!egressAllows(url.href)) throw new CalDavError("unavailable", ICLOUD_CALDAV_BLOCKED);
     const timeout = AbortSignal.timeout(REQUEST_MS);
     let answer: { status: number; body: string };
     // A save is never followed: a redirected PUT comes back as the answer to a GET, and would pass for a saved event.
@@ -98,6 +101,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
       answer = await send({ url: url.href, method, headers: { authorization, ...headers }, body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, follow);
     } catch (error) {
       if (signal?.aborted) throw error;
+      if (isEgressBlocked(error)) throw new CalDavError("unavailable", ICLOUD_CALDAV_BLOCKED);
       if (movedTo) throw new CalDavError("server", "The iCloud calendar server answered with a redirect, so the event may or may not have been saved. List the events before trying again.");
       const reason = timeout.aborted ? "it didn't answer in 30 seconds" : error instanceof Error ? error.message : String(error);
       throw new CalDavError("unreachable", `Couldn't reach the iCloud calendar server: ${reason}`);

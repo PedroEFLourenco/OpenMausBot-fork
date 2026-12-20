@@ -17,6 +17,7 @@ import type { McpKeys } from "../vault/mcp-keys.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { brokeredServer, type BrokerPath } from "../bot-box/broker-probe.ts";
 import { createMcpUrlChecks, initializeAnswer, withoutRedirects } from "./mcp-url-checks.ts";
+import { egressAllows } from "../fork-egress-guard.ts";
 
 type Bot = { id: string; name: string; mcpServers?: string[]; toolScope?: unknown; alwaysAllow?: string[] };
 /** A server left out of a bot's turns, with why; `key`: its Vault key is off, as against it not starting. */
@@ -138,7 +139,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     // The organisation's policy first: a server it blocks is never contacted.
     servers: () => {
       const personal = new Set(deps.personMcp?.() ?? []);
-      return deps.policy(Object.fromEntries(Object.entries(enabledUrlServers(deps.cfg())).filter(([name]) => !personal.has(name))));
+      return deps.policy(Object.fromEntries(Object.entries(enabledUrlServers(deps.cfg())).filter(([name, server]) => !personal.has(name) && egressAllows(server.url))));
     },
     users: (name) => deps.bots().filter((bot) => started(bot).includes(name)),
     probe: async (name, server) => {
@@ -167,7 +168,10 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     async settled(): Promise<void> { await Promise.all([checks.settled(), urls.settled()]); },
   };
 
-  const mounted = (bot: Bot): Record<string, McpServerSpec> => withRestarts(urls.usable(health.usable(bot.id, keyed(bot).servers)), restarts);
+  const mounted = (bot: Bot): Record<string, McpServerSpec> => {
+    const usable = urls.usable(health.usable(bot.id, keyed(bot).servers));
+    return withRestarts(Object.fromEntries(Object.entries(usable).filter(([, server]) => !("url" in server) || egressAllows(server.url))), restarts);
+  };
   /** `servers` as a saved "Always allow" names them (mcp-grant-spec.ts): no Vault key's value and no restart count. */
   const grantSpecs = (servers: Record<string, McpServerSpec>): Record<string, McpServerSpec> => {
     const stored = deps.cfg().mcpServers ?? {};

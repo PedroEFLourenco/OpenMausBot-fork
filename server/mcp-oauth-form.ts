@@ -86,8 +86,8 @@ export async function postForm(
 /** Failures before the connection opened: the request never left, so nothing was presented. */
 const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"]);
 export function neverSent(error: unknown): boolean {
-  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
-  return typeof code === "string" && NOT_CONNECTED.has(code);
+  const code = (error as { cause?: { code?: unknown }; code?: unknown } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (NOT_CONNECTED.has(code) || code === "OMB_EGRESS_BLOCKED");
 }
 
 /** `carryScope`: an answer that names no scope keeps the earlier ones (RFC 6749 section 5.1), for the Google sign-in, whose

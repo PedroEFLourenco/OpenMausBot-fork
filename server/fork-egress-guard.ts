@@ -53,7 +53,21 @@ function guardRequest(original: RequestFunction, policy: EgressPolicy): RequestF
   };
 }
 
+const EGRESS_BLOCKED_CODE = "OMB_EGRESS_BLOCKED";
 let installed: EgressPolicy | null = null;
+
+/** Whether the server guard lets `target` through now, without recording it. Before the guard is installed, true. */
+export function egressAllows(target: string): boolean {
+  return installed ? installed.allows(target) : true;
+}
+
+/** Whether `error` is a request the guard refused, including the TypeError fetch wraps it in. */
+export function isEgressBlocked(error: unknown): boolean {
+  for (let current: unknown = error; current && typeof current === "object"; current = (current as { cause?: unknown }).cause) {
+    if ((current as { code?: unknown }).code === EGRESS_BLOCKED_CODE) return true;
+  }
+  return false;
+}
 
 export function installServerEgressGuard(dataDir: string): EgressPolicy {
   if (installed) return installed;

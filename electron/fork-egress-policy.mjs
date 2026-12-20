@@ -112,6 +112,14 @@ function trimLog(file) {
   }
 }
 
+function hostOf(target) {
+  try {
+    return new URL(String(target)).hostname;
+  } catch {
+    return String(target);
+  }
+}
+
 /** One guard: the settings and the person's own hosts are read again every 15 s, so a change in Settings applies
  * without a restart. Unknown and blocked hosts are written to fork-egress.jsonl, the host only, at most once an hour. */
 export function createEgressPolicy({ dataDir, source, now = () => Date.now() }) {
@@ -144,14 +152,11 @@ export function createEgressPolicy({ dataDir, source, now = () => Date.now() }) 
     }
   };
   return {
+    allows(target) {
+      return decideHost(hostOf(target), refresh()).allow;
+    },
     check(target) {
-      let host = target;
-      try {
-        host = new URL(String(target)).hostname;
-      } catch {
-        // Already a host name.
-      }
-      const decision = decideHost(host, refresh());
+      const decision = decideHost(hostOf(target), refresh());
       if (decision.reason === "unknown" || decision.reason === "blocklist" || decision.reason === "held") record(decision);
       return decision;
     },

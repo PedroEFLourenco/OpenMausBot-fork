@@ -3,7 +3,8 @@
 import { ICLOUD_CALENDAR_SLUG, type ICloudCalendarAccountView, type ICloudCalendarConnectAnswer, type ICloudCalendarConnectRequest, type ICloudCalendarStatus } from "../../shared/icloud-calendar.ts";
 import { HELD_SECRET_MASK } from "../redact.ts";
 import { secretForms } from "../vault-store.ts";
-import { CalDavError, createCalDavClient, type CalDavClient, type CalDavDeps } from "./caldav.ts";
+import { CalDavError, createCalDavClient, ICLOUD_CALDAV_BLOCKED, ICLOUD_CALDAV_ORIGIN, type CalDavClient, type CalDavDeps } from "./caldav.ts";
+import { egressAllows } from "../fork-egress-guard.ts";
 import type { ICalChanges, ICalNewEvent } from "./ical.ts";
 import { ICloudCalendarStore, type ICloudCalendarAccount } from "./store.ts";
 
@@ -32,6 +33,8 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
   const now = deps.now ?? Date.now;
   /** Masks the saved password, in every form it might be written, in whatever a bot or a transcript can read. */
   const scrub = (text: string, held: readonly string[] = []) => [...new Set([...held, ...store.secretValues()])].flatMap(secretForms).reduce((safe, form) => (safe.includes(form) ? safe.split(form).join(HELD_SECRET_MASK) : safe), text);
+  const origin = deps.caldav?.origin ?? ICLOUD_CALDAV_ORIGIN;
+  const blocked = () => !egressAllows(origin);
   /** The saved sign-in's calendar home, found once. */
   let home: { account: ICloudCalendarAccount; url: URL } | null = null;
   /** Bumped by every connect and disconnect, so a connect that finishes after a later one saves nothing. */
@@ -39,6 +42,7 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
 
   const status = (): ICloudCalendarStatus => {
     if (deps.refusal) return { state: "unavailable", reason: deps.refusal };
+    if (blocked()) return { state: "unavailable", reason: ICLOUD_CALDAV_BLOCKED };
     const account = store.get();
     return account ? { state: "connected", account: view(account) } : { state: "signed-out" };
   };
@@ -47,6 +51,7 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
   async function asAccount<T>(read: (client: CalDavClient, home: URL) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const account = store.get();
     if (deps.refusal) throw new CalDavError("unavailable", deps.refusal);
+    if (blocked()) throw new CalDavError("unavailable", ICLOUD_CALDAV_BLOCKED);
     if (!account) throw new CalDavError("unavailable", "iCloud Calendar isn't connected. Ask the person to connect it on its card first.");
     const client = createCalDavClient(account, deps.caldav);
     try {
@@ -69,11 +74,12 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
     status,
     scrub,
     slug: ICLOUD_CALENDAR_SLUG,
-    mounted: () => !deps.refusal && store.get() !== null,
+    mounted: () => !deps.refusal && !blocked() && store.get() !== null,
 
     /** Connects an Apple ID, or says why not. Nothing is saved until iCloud took the password and listed the calendars. */
     async connect(request: ICloudCalendarConnectRequest): Promise<ICloudCalendarConnectAnswer> {
       if (deps.refusal) return { ok: false, error: deps.refusal };
+      if (blocked()) return { ok: false, error: ICLOUD_CALDAV_BLOCKED };
       const appleId = request.appleId.trim();
       const password = request.password.trim();
       if (!APPLE_ID.test(appleId)) return { ok: false, error: "Enter your Apple ID: the email address or phone number you sign in to iCloud with." };

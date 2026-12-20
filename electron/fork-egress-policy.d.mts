@@ -20,6 +20,7 @@ export interface EgressLogEntry {
 }
 
 export interface EgressPolicy {
+  allows(target: string): boolean;
   check(target: string): EgressDecision;
   mode(): Exclude<EgressMode, "auto">;
 }

@@ -85,6 +85,7 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
       }
     } catch (error) {
       if (!current(route)) return;
+      if (error instanceof TelegramError && error.egressBlocked) { s.again = false; return; }
       const issue = error instanceof TelegramError ? error.issue : "delivery";
       s.issue = issue === "network" ? "delivery" : issue;
       if (s.issue === "token" || s.issue === "blocked") return;

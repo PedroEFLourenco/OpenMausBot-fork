@@ -1,7 +1,8 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TelegramIssue, TelegramStatus } from "../shared/telegram.ts";
-import { telegramApi, TelegramError, telegramToken, type TelegramUpdate } from "./telegram-api.ts";
+import { TELEGRAM_ORIGIN, telegramApi, TelegramError, telegramToken, type TelegramUpdate } from "./telegram-api.ts";
+import { egressAllows } from "./fork-egress-guard.ts";
 import { telegramDelivery } from "./telegram-delivery.ts";
 import { help, owner, telegramMessage, type TelegramViewer } from "./telegram-messages.ts";
 import type { TelegramAccount, TelegramMember, TelegramRoute, telegramStore } from "./telegram-store.ts";
@@ -17,6 +18,7 @@ type Session = {
   abort: AbortController; api: ReturnType<typeof telegramApi>; state: TelegramAccount;
   issue?: TelegramIssue; initial?: string; pairs: Map<string, Pair>; links: Map<string, GroupLink>;
   delivery: ReturnType<typeof telegramDelivery>;
+  listening?: boolean; blocked?: boolean;
 };
 
 export interface TelegramChat {
@@ -40,6 +42,19 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   const routes = (s: Session): TelegramRoute[] => [...s.state.members, ...s.state.groups];
   const current = (s: Session, route: TelegramRoute) => live(s) && routes(s).includes(route);
   const pending = new Set<TelegramRoute>();
+  const reachable = () => egressAllows(TELEGRAM_ORIGIN);
+
+  function open(s: Session) {
+    if (s.listening || s.blocked || !live(s)) return;
+    s.listening = true;
+    void listen(s);
+  }
+  function wake(s: Session) {
+    if (!s.blocked || !reachable() || !live(s)) return;
+    s.blocked = false;
+    open(s);
+    for (const route of routes(s)) if (route.pending.length) { pending.add(route); void s.delivery.flush(route); }
+  }
 
   function stop() {
     connecting?.abort();
@@ -56,6 +71,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
   function status(viewer = owner): TelegramStatus {
     if (!chat.available()) return { state: "unavailable" };
     const s = active;
+    if (s) wake(s);
     const flags = chat.team ? { team: true, manager: viewer.manager } : {};
     if (!s || (s.initial && s.initial !== viewer.person)) return viewer.manager ? { state: "off", ...flags, issue: problem } : { state: "unavailable" };
     const { username, groups } = s.state;
@@ -204,22 +220,29 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
 
   async function listen(s: Session) {
     let failures = 0;
-    while (live(s)) {
-      try {
-        // Telegram can choose a random, smaller update_id after a week without new updates.
-        if (Date.now() - s.state.lastUpdate >= 6 * 86400_000) s.state.offset = 0;
-        const updates = await s.api.poll(s.state.offset);
-        if (s.issue === "network") s.issue = undefined;
-        failures = 0;
-        for (const update of updates) await receive(s, update);
-        if (!updates.length) await wait(200, undefined, { signal: s.abort.signal, ref: false });
-      } catch (error) {
-        if (!live(s)) break;
-        s.issue = error instanceof TelegramError ? error.issue : "network";
-        if (s.issue === "token" || s.issue === "conflict" || s.issue === "unavailable") break;
-        const delay = error instanceof TelegramError && error.retryMs || Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6));
-        await wait(delay, undefined, { signal: s.abort.signal, ref: false }).catch(() => {});
+    try {
+      while (live(s)) {
+        if (s.blocked) break;
+        if (!reachable()) { s.blocked = true; break; }
+        try {
+          // Telegram can choose a random, smaller update_id after a week without new updates.
+          if (Date.now() - s.state.lastUpdate >= 6 * 86400_000) s.state.offset = 0;
+          const updates = await s.api.poll(s.state.offset);
+          if (s.issue === "network") s.issue = undefined;
+          failures = 0;
+          for (const update of updates) await receive(s, update);
+          if (!updates.length) await wait(200, undefined, { signal: s.abort.signal, ref: false });
+        } catch (error) {
+          if (!live(s)) break;
+          if (error instanceof TelegramError && error.egressBlocked) { s.blocked = true; break; }
+          s.issue = error instanceof TelegramError ? error.issue : "network";
+          if (s.issue === "token" || s.issue === "conflict" || s.issue === "unavailable") break;
+          const delay = error instanceof TelegramError && error.retryMs || Math.min(60_000, 1000 * 2 ** Math.min(failures++, 6));
+          await wait(delay, undefined, { signal: s.abort.signal, ref: false }).catch(() => {});
+        }
       }
+    } finally {
+      s.listening = false;
     }
   }
 
@@ -230,7 +253,9 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     const s: Session = { state, initial, abort, api, delivery, pairs: new Map(), links: new Map() };
     active = s;
     problem = undefined;
-    void listen(s);
+    if (!reachable()) s.blocked = true;
+    open(s);
+    if (s.blocked) return s;
     for (const route of routes(s)) if (route.pending.length) { pending.add(route); void delivery.flush(route); }
     return s;
   }
@@ -278,12 +303,17 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       return false;
     },
     changed(threadId?: string) {
-      if (active) for (const route of pending) if (!threadId || route.threadId === threadId) void active.delivery.flush(route);
+      const s = active;
+      if (!s) return;
+      wake(s);
+      if (s.blocked) return;
+      for (const route of pending) if (!threadId || route.threadId === threadId) void s.delivery.flush(route);
     },
     async connect(value: string, viewer = owner) {
       const parsed = telegramToken.safeParse(value);
       if (!parsed.success) throw new TelegramError("token");
       if (!viewer.manager || !chat.available() || !chat.bot(viewer) || active || connecting) throw new TelegramError("unavailable");
+      if (!reachable()) throw new TelegramError("network", undefined, true);
       const abort = new AbortController();
       connecting = abort;
       try {
@@ -295,6 +325,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     },
     join(viewer: TelegramViewer) {
       if (!active || active.initial || !chat.team) throw new TelegramError("unavailable");
+      wake(active);
       const previous = memberOf(active, viewer.person);
       if (previous && chat.bot(previous)) throw new TelegramError("unavailable");
       beginPair(active, viewer);
@@ -323,8 +354,8 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       s.initial = undefined;
       s.pairs.delete(viewer.person);
       save(s);
-      await s.api.send(candidate.chatId, "Connected to MausBot. " + help).catch(() => {
-        if (current(s, member)) s.delivery.lane(member).issue = "delivery";
+      await s.api.send(candidate.chatId, "Connected to MausBot. " + help).catch((error) => {
+        if (current(s, member) && !(error instanceof TelegramError && error.egressBlocked)) s.delivery.lane(member).issue = "delivery";
       });
     },
     group(viewer: TelegramViewer, botId: string) {
@@ -352,6 +383,8 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       const s = active;
       const member = s && memberOf(s, viewer.person);
       if (!s || !member || !live(s) || !chat.bot(member)) throw new TelegramError("unavailable");
+      if (!reachable()) throw new TelegramError("network", undefined, true);
+      wake(s);
       if (s.issue === "conflict" || s.issue === "token") throw new TelegramError(s.issue);
       await s.api.send(member.chatId, "Your Telegram connection to MausBot is working.");
       s.delivery.lane(member).issue = undefined;

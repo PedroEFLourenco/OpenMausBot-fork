@@ -13,6 +13,7 @@ import { publicMcpUrl } from "./mcp-public-url.ts";
 export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
+import { egressAllows } from "./fork-egress-guard.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -342,6 +343,7 @@ export class McpOAuthManager {
     // Refused before the person goes through the provider's consent: the tokens it issued could not be kept.
     const lock = this.store.lock;
     if (lock) return Promise.reject(Object.assign(new McpSignInError(USER_ERROR[SIGN_IN_LOCK_ERROR[lock]], 409), { errorKey: SIGN_IN_LOCK_ERROR[lock] }));
+    if (!egressAllows(url)) return Promise.resolve({ phase: "cancelled", flowId: randomUUID(), authorizationUrl: null, expiresAt: new Date(Date.now() + this.lifetimeMs).toISOString() });
     [name, url] = this.keyOf(name, url);
     const current = this.flows.get(name);
     if (current?.status.phase === "waiting" && !this.isOwnerLive(current.owner)) {
@@ -439,6 +441,7 @@ export class McpOAuthManager {
     this.store.delete(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
     if (!record?.revocationEndpoint || !token) return true;
+    if (!egressAllows(record.revocationEndpoint)) return true;
     // Google's revocation takes the token alone; MausBot's own app has no secret here to prove anyway.
     const answer = await postForm(record.revocationEndpoint, { token }, isRelayRecord(this.google, name, record) ? undefined : this.recordClient(name, record) ?? undefined).catch(() => null);
     // A token the server no longer knows has nothing left to end (RFC 7009 section 2.2).
@@ -944,7 +947,7 @@ export function withoutPendingSignIn(
   manager: McpOAuthManager,
 ): Record<string, McpServerSpec> {
   return Object.fromEntries(Object.entries(servers).filter(([name, server]) =>
-    !isUrlServer(server) || manager.authState(name, server.url) !== "needs-sign-in"));
+    !isUrlServer(server) || (egressAllows(server.url) && manager.authState(name, server.url) !== "needs-sign-in")));
 }
 
 export async function withMcpSignIn(
@@ -954,6 +957,7 @@ export async function withMcpSignIn(
   const entries = await Promise.all(Object.entries(withoutPendingSignIn(servers, manager)).map(
     async ([name, server]): Promise<[string, McpServerSpec] | null> => {
       if (!isUrlServer(server) || manager.authState(name, server.url) !== "signed-in") return [name, server];
+      if (!egressAllows(server.url)) return null;
       const token = await manager.accessToken(name, server.url);
       if (!token) return null;
       const headers = Object.fromEntries(Object.entries(server.headers).filter(([key]) => key.toLowerCase() !== "authorization"));
