@@ -17,6 +17,8 @@ import { z } from "zod";
 import { removeTempDir, waitForExit } from "./cleanup.ts";
 import { PHONE_SECRET_INFO, phoneSecretAAD, type PhoneSecretContext } from "../phone-secret.ts";
 import { workerPort } from "./worker-port.ts";
+import { freePortBlock } from "./ports.ts";
+import { hostTimeout } from "./host-timeout.ts";
 
 /** The stubs' state the tests set: one object, since a test file cannot assign another module's `let`. */
 export const fx = {
@@ -203,7 +205,8 @@ export const waitForIsolatedServer = async (
   port: number,
   capturedStderr: () => string,
 ): Promise<void> => {
-  const deadline = Date.now() + 20_000;
+  // A guard against a hung boot, not a measure of it: a cold Windows start of the server can pass 20 s.
+  const deadline = Date.now() + hostTimeout(20_000);
   let lastObservedHealth = "none";
   for (;;) {
     if (serverChild.exitCode !== null || serverChild.signalCode !== null) {
@@ -1309,10 +1312,15 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
     // Only this file's own server counts as up: a port another process already listens on answers health too, and
     // the tests would then run against that server. Such a start exits on EADDRINUSE and goes again on new ports.
     for (let attempt = 1; ; attempt++) {
+      PORT = await freePortBlock([0, 1], 18_800, 10_000);
+      BASE = `http://127.0.0.1:${PORT}`;
+      WEBHOOK_PORT = PORT + 1;
+      WEBHOOK_BASE = `http://127.0.0.1:${WEBHOOK_PORT}`;
       stderr = "";
       child = start();
       child.stderr!.on("data", (c) => (stderr += c));
-      const deadline = Date.now() + 20_000;
+      // A guard against a hung boot (one that crashed exits and is seen at once): a cold Windows start can pass 20 s.
+      const deadline = Date.now() + hostTimeout(20_000);
       let up = false;
       while (!up) {
         try {
@@ -1325,12 +1333,13 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
         if (Date.now() > deadline) throw new Error(`server never came up. stderr:\n${stderr}`);
         await new Promise((r) => setTimeout(r, 150));
       }
-      if (up) break;
+      if (up) {
+        const status = (await api("GET", "/api/webhooks")).body.ingress;
+        if (status.available) break;
+        stderr += `\n${status.error ?? "webhook receiver unavailable"}`;
+        await waitForExit(child, { signal: "SIGTERM" });
+      }
       if (attempt < 3 && /EADDRINUSE/.test(stderr)) {
-        PORT = workerPort(18800, 10_000);
-        BASE = `http://127.0.0.1:${PORT}`;
-        WEBHOOK_PORT = workerPort(39000, 10_000);
-        WEBHOOK_BASE = `http://127.0.0.1:${WEBHOOK_PORT}`;
         continue;
       }
       throw new Error(`server exited ${child.exitCode ?? child.signalCode}. stderr:\n${stderr}`);
@@ -1340,7 +1349,7 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
         if (bot.chiefOfStaff) expect((await api("PATCH", `/api/bots/${bot.id}`, { chiefOfStaff: false })).status).toBe(200);
       }
     }
-  }, 30_000);
+  }, hostTimeout(90_000));
 
   afterAll(async () => {
     boatStub?.close();

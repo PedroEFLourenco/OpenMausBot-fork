@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AppWindow, Bell, Bot as BotIcon, Cloud, Download, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
+import { promotionsEnabled } from "@/lib/feature-flags";
 import { INTRO_CHIPS, setupSteps, type IntroChip, type SetupStep } from "@/lib/default-bot";
 import { t } from "@/lib/i18n";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
@@ -33,11 +34,12 @@ export function setupAction(step: SetupStep): Action {
 
 /** What is left to set up, under MausBot's intro on a new install (Advanced mode). */
 export function HelperSetup() {
-  const { aiReady, ownBots, onCloud, team } = useStoreSelector((s) => ({
+  const { aiReady, ownBots, onCloud, team, promotions } = useStoreSelector((s) => ({
     aiReady: s.instances.some(engineReady),
     ownBots: s.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
     onCloud: s.config?.cloudHome === true,
     team: Boolean(s.config?.team),
+    promotions: promotionsEnabled(s.config),
   }), sameFields);
   const dispatch = useStoreDispatch();
   const steps = setupSteps({
@@ -45,6 +47,7 @@ export function HelperSetup() {
     ownBots,
     onCloud,
     team,
+    promotions,
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
     canAddCloud: Boolean(cloudAccountBridge()),
   });

@@ -33,9 +33,13 @@ import {
   serializeConnectorAllowedTools,
   serializeConnectorServiceSlugs,
 } from "./connector-advertisement.ts";
-import { connectedAppGrantSlugs, serviceSlugFor, serviceSlugForCandidates } from "./connector-verdict.ts";
+import { appSandboxRelayRefusal, connectedAppGrantSlugs, withheldFileLinks, serviceSlugFor, serviceSlugForCandidates } from "./connector-verdict.ts";
 import { parseMcpResponse, withToolsListFallback } from "./connector-tools-list.ts";
-export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, trustedSessionMcpUrl } from "./composio-session.ts";
+import { cachedConnectorTools, cachedDuringTransientFailure, pendingConnectorTools, rememberConnectorTools, trackConnectorTools, type ConnectorToolInventory, type ConnectorToolListing } from "./connector-tools-cache.ts";
+import { freshConnectionHeaders, retryTransientResponse } from "./transient-retry.ts";
+import { readRelayBody } from "./composio-relay-body.ts";
+export type { ConnectorToolListing } from "./connector-tools-cache.ts";
+export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, projectApiKey, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
 import { connectionStarted, forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
@@ -228,12 +232,12 @@ export async function relayMcp(
   cfg: AppConfig,
   payload: JsonValue,
   transportSessionId?: string,
-  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal,
+  beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, approved: boolean | (() => boolean) = false, saveFiles?: (raw: Uint8Array) => Promise<Uint8Array>, // approved: the person allowed this very call, on a card or by Full access on their own key; read right after beforeSend (appSandboxRelayRefusal, withheldFileLinks). saveFiles: the server saves the files the answer links to and answers paths instead (app-file-save.ts)
 ): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string }> {
   const apiKey = requiredApiKey(cfg);
   const session = await ensureProjectSession(cfg);
   const url = session.mcp.url;
-  const headers = new Headers({
+  const headers = freshConnectionHeaders({
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
   });
@@ -251,16 +255,24 @@ export async function relayMcp(
   }
   // Discovery may await I/O: check turn authority and permissions after it, right before dispatch.
   const sent = await beforeSend?.(); if (sent !== undefined) payload = sent; // beforeSend may answer the frame to send instead (files it uploaded)
-  const response = await withToolsListFallback(identity, payload, () => fetch(url, {
+  const allowed = typeof approved === "function" ? approved() : approved;
+  const refused = appSandboxRelayRefusal(payload, allowed && Boolean(apiKey)); if (refused) return refused;
+  const send = () => fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(payload),
-    signal: signal ?? AbortSignal.timeout(10 * 60_000),
-  }));
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > 20 * 1024 * 1024) throw new Error("Connected-app response exceeded 20 MB");
-  const raw = new Uint8Array(await response.arrayBuffer());
-  if (raw.byteLength > 20 * 1024 * 1024) throw new Error("Connected-app response exceeded 20 MB");
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]) : AbortSignal.timeout(10 * 60_000),
+  });
+  const method = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { method?: unknown }).method : undefined;
+  let response: Response;
+  if (method === "initialize") {
+    const retried = await retryTransientResponse(send, { attempts: 2, delayMs: 100, signal });
+    if ("error" in retried) throw retried.error;
+    response = retried.response;
+  } else {
+    response = await withToolsListFallback(identity, payload, send, { signal });
+  }
+  const raw = await readRelayBody(response);
   if (forwardedTransportSessionId) rememberTransportSession(forwardedTransportSessionId, identity);
   const nextTransportSessionId = response.headers.get("mcp-session-id") ?? undefined;
   if (nextTransportSessionId) rememberTransportSession(nextTransportSessionId, identity);
@@ -269,7 +281,7 @@ export async function relayMcp(
   const toolkit = toolCall ? noManagedAuthToolkit(new TextDecoder().decode(raw)) : null;
   const bytes = toolkit
     ? await withNoManagedAuthNote(raw, contentType, toolkit, () => sessionForToolkit(cfg, toolkit, { fresh: true }))
-    : raw;
+    : toolCall && saveFiles ? await saveFiles(raw) : toolCall && !allowed ? withheldFileLinks(raw) : raw;
   return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId };
 }
 
@@ -451,45 +463,28 @@ export async function validateConnectorGrants(
   return null;
 }
 
-export interface ConnectorToolListing {
-  name: string;
-  description?: string;
-  /** The tool's own listing says it only reads: annotations.readOnlyHint, and not destructiveHint. */
-  readOnly?: true;
-}
-
 /** The picker offers exactly what a granted bot's bridge would see. */
 export async function listConnectorTools(
   cfg: AppConfig,
   options: { force?: boolean } = {},
-): Promise<Record<string, ConnectorToolListing[]>> {
+): Promise<ConnectorToolInventory> {
   const identity = connectorToolsIdentity(cfg);
-  if (!options.force && connectorToolsCache?.identity === identity
-    && Date.now() - connectorToolsCache.at < CONNECTOR_TOOLS_CACHE_MS) {
-    return connectorToolsCache.services;
-  }
-  if (connectorToolsRequest?.identity === identity) return connectorToolsRequest.services;
-  const walk = collectConnectorTools(cfg).then((services) => {
-    connectorToolsCache = { at: Date.now(), identity, services };
-    return services;
-  });
-  connectorToolsRequest = { identity, services: walk };
-  try {
-    return await walk;
-  } finally {
-    if (connectorToolsRequest?.services === walk) connectorToolsRequest = null;
-  }
+  const cached = options.force ? null : cachedConnectorTools(identity);
+  if (cached) return cached;
+  const pending = pendingConnectorTools(identity);
+  if (pending) return pending;
+  const walk = collectConnectorTools(cfg).then(
+    (services) => rememberConnectorTools(identity, services),
+    (error: unknown) => cachedDuringTransientFailure(identity, error) ?? Promise.reject(error),
+  );
+  return trackConnectorTools(identity, walk);
 }
 
-const CONNECTOR_TOOLS_CACHE_MS = 60_000;
-let connectorToolsCache: { at: number; identity: string; services: Record<string, ConnectorToolListing[]> } | null = null;
 /** Cache key per backend, so a config switch never serves the previous backend's tools. */
 function connectorToolsIdentity(cfg: AppConfig): string {
   const apiKey = projectApiKey(cfg);
   return apiKey ? backendFingerprint("project-tools", `${apiBase()}\0${cfg.composio?.userId ?? ""}`, apiKey) : "none";
 }
-
-let connectorToolsRequest: { identity: string; services: Promise<Record<string, ConnectorToolListing[]>> } | null = null;
 
 /** Real backend slugs, so an underscored service (bland_ai) is never captured by a plain-prefix grant (bland); a failed read
  * answers the last good one. An answer under a minute old is used as it is. An older one is used while it is read again
@@ -576,7 +571,7 @@ async function collectConnectorTools(cfg: AppConfig): Promise<Record<string, Con
     },
   });
   if (initialize.status !== 200) {
-    throw new Error(await responseErrorFromBytes(initialize.status, initialize.bytes));
+    throw Object.assign(new Error(await responseErrorFromBytes(initialize.status, initialize.bytes)), { status: initialize.status });
   }
   const transportSessionId = initialize.transportSessionId;
   // Streamable-HTTP MCP servers expect the initialized notification before the first request.
@@ -594,7 +589,7 @@ async function collectConnectorTools(cfg: AppConfig): Promise<Record<string, Con
       params: cursor ? { cursor } : {},
     }, transportSessionId);
     if (list.status !== 200) {
-      throw new Error(await responseErrorFromBytes(list.status, list.bytes));
+      throw Object.assign(new Error(await responseErrorFromBytes(list.status, list.bytes)), { status: list.status });
     }
     const frame = parseMcpResponse(new TextDecoder().decode(list.bytes), "omb-grants-tools");
     const error = frame && typeof frame.error === "object" && frame.error !== null

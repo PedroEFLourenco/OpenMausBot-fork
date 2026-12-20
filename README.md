@@ -72,6 +72,34 @@ Talk to them like contacts. Watch them work. Approve what matters.
 <br>
 <br>
 
+<sub>Memory partner</sub>
+<br>
+<a href="https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/hindsight-logo-white.svg">
+    <img src="docs/assets/sponsors/hindsight-logo.svg" alt="Hindsight (hindsight.ai)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Long-term memory your bots share: connect it in Apps and choose which bots remember with it.</sub>
+
+<br>
+<br>
+
+<sub>Ads MCP sponsor</sub>
+<br>
+<a href="https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/adplug-logo-white.svg">
+    <img src="docs/assets/sponsors/adplug-logo.svg" alt="AdPlug (adplug.app)" height="26">
+  </picture>
+</a>
+<br>
+<sub>Lets your bots audit your ad accounts and stage safe changes.</sub>
+
+<br>
+<br>
+
 <img src="docs/screenshots/hero.png" alt="OpenMausBot — a Telegram-style chat app where every chat is a real AI agent" width="900">
 
 </div>
@@ -210,8 +238,8 @@ already have:
   events live in `~/.openmausbot`, not a cloud.
 - **Agents with hands.** Each bot can use a cloud Linux desktop, an isolated Local VM, or—where the platform
   safety boundary is currently certified—your own computer, plus 500+ apps through Composio. Host control is
-  available on macOS and Ubuntu Xorg after explicit opt-in. Ubuntu Wayland host control remains disabled while
-  issue #345 is resolved.
+  available on macOS and Windows x64; Ubuntu Xorg needs explicit opt-in. Ubuntu Wayland host control remains
+  disabled while issue #345 is resolved.
 
 ## The open-source alternative to Grok Bot, Muse, dots and Cue
 
@@ -386,6 +414,8 @@ expressions · screenshots of the bot's work folded into the transcript.
 | **React + Vite + Tailwind CSS** | The chat app UI and its build |
 | **Boat** ([boat.dev](https://boat.dev)) | Each bot's cloud computer · our sponsor |
 | **ModelGo** ([modelgo.ai](https://modelgo.ai/?utm_source=openmausbot&utm_medium=sponsorship&utm_content=readme&campaign_id=openmausbot&ad_group_id=readme)) | One API key for every model · our inference provider sponsor |
+| **Hindsight** ([hindsight.ai](https://hindsight.ai/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | Long-term memory your bots share, connected in Apps · our memory partner |
+| **AdPlug** ([adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=github&utm_campaign=partnership&utm_content=readme)) | One connection for Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads · our ads MCP sponsor |
 | **Composio** | Connected apps — Gmail, Slack, GitHub, and more |
 | **Cua Driver** | Native computer use on your own machine |
 | **ElevenLabs · Fish Audio** | Hosted voices for bots that talk back |
@@ -451,6 +481,10 @@ openmausbot run "Room Lead" "Rehearse the launch of https://example.com" --expor
 ```
 
 See [Run OpenMausBot from scripts and CI](docs/headless-cli.md).
+
+### Embed an assistant in your app
+
+[Try the TypeScript SDK](docs/platform.md) with `pnpm demo:platform --crm` after installing dependencies. A salesperson asks for a reminder, a stock update triggers review and approval creates one callback task. Your app keeps its own sign-in and interface. Run `pnpm demo:team` to create two bots and delegate a question. See the [self-hosted onboarding guide](docs/platform-onboarding.md) and [operator SDK](docs/platform-operators.md).
 
 ## Quick start
 

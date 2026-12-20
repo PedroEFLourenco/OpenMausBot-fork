@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { api, type InstanceInfo } from "@/state/store";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { addedServers, isAddedServer } from "@/lib/openai-compat-endpoints";
 import type { OllamaStatus } from "../../shared/local-model";
 import { KEY_FIELD } from "./keys/KeyRow";
@@ -95,7 +96,7 @@ export function OllamaServer({ visible }: { visible: boolean }) {
           type="url"
           value={address}
           onChange={(event) => setAddress(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter") check(address.trim()); }}
+          onKeyDown={(event) => { if (!imeComposing(event.nativeEvent) && event.key === "Enter") check(address.trim()); }}
           placeholder="http://127.0.0.1:11434"
           aria-label={t("ollama.address")}
           spellCheck={false}

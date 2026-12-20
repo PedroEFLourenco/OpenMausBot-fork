@@ -7,7 +7,7 @@
 // lines; nothing new may exceed HARD_CAP, and the files listed above the cap
 // are the ones that program takes apart. Tests, fixtures, goldens and
 // vendored code are not counted.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
@@ -16,39 +16,40 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14888,
-  "src/state/store.tsx": 3240,
-  "electron/main.mjs": 3107,
-  "server/store.ts": 2240,
-  "src/components/Sidebar.tsx": 1616,
-  "server/drivers/claude.ts": 1793,
-  "server/drivers/acp/core.ts": 1514,
-  "server/drivers/codex.ts": 1570,
-  "server/routines.ts": 1528,
+  "server/index.ts": 14447,
+  "src/state/store.tsx": 3203,
+  "electron/main.mjs": 2999,
+  "electron/home-window.node-test.mjs": 1013,
+  "server/store.ts": 2227,
+  "src/components/Sidebar.tsx": 1601,
+  "server/drivers/claude.ts": 1781,
+  "server/drivers/acp/core.ts": 1512,
+  "server/drivers/codex.ts": 1560,
+  "server/routines.ts": 1521,
   "src/components/ComputerPanel.tsx": 1771,
-  "src/components/RoutineCalendarPage.tsx": 1455,
+  "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,
-  "src/components/ChatView.tsx": 1178,
-  "server/routine-requests.ts": 1445,
-  "src/components/LocalComputerSection.tsx": 1433,
+  "src/components/ChatView.tsx": 1010,
+  "server/routine-requests.ts": 1441,
+  "src/components/LocalComputerSection.tsx": 1310,
   "src/components/CursorAvatar.tsx": 1047,
   "server/skills.ts": 1336,
   "server/vps-computer.ts": 1280,
   "scripts/mcp-server.ts": 1295,
-  "server/boat.ts": 1242,
-  "server/container-computer.ts": 1148,
+  "server/boat.ts": 1198,
+  "server/container-computer.ts": 1139,
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
+  "server/request-auth.ts": 1002, // Shared-server homes: the signed-in API allow list includes /api/homes; handlers scope every request.
   "scripts/fork-update.mjs": 1065, // The fork updater keeps merge, conflict review, checks and install in one script.
-  "src/components/ChatMarkdown.tsx": 1017,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
 
 function sourceFiles(): string[] {
   const out = execFileSync("git", ["ls-files", "server", "shared", "packages", "src", "scripts", "evals", "electron", "companion"], { cwd: ROOT, encoding: "utf8" });
-  return out.split("\n").filter((file) => /\.(ts|tsx|mjs|cjs)$/.test(file))
+  return out.split("\n").filter((file) => existsSync(new URL(file, ROOT)) && /\.(ts|tsx|mjs|cjs)$/.test(file))
     .filter((file) => !file.includes(".test.") && !file.includes("/testing/") && !file.includes("goldens") && !file.startsWith("electron/vendor/"));
 }
 

@@ -6,6 +6,7 @@ import type { AppConfig } from "./config.ts";
 import { apiBase, projectHeaders, responseError } from "./composio-project.ts";
 import { projectApiKey } from "./composio-session.ts";
 import { composioUploadLink } from "../shared/composio-storage.ts";
+import { freshConnectionHeaders } from "./transient-retry.ts";
 
 function loopback(link: string | undefined): boolean {
   try {
@@ -39,7 +40,7 @@ export async function requestFileUpload(cfg: AppConfig, request: FileUploadReque
   if (!apiKey) throw new Error("connected apps are unavailable");
   const response = await fetch(`${apiBase()}/files/upload/request`, {
     method: "POST",
-    headers: projectHeaders(apiKey, true),
+    headers: freshConnectionHeaders(projectHeaders(apiKey, true)),
     body: JSON.stringify(request),
     signal: AbortSignal.timeout(30_000),
   });

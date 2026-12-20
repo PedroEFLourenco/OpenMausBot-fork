@@ -144,7 +144,7 @@ describe("in the chat (Simple mode)", () => {
     expect(first.dataset.chatBubble, "the chat's own Simple bubble").toBe("simple");
     expect(first.className).toContain(SIMPLE_BOT_BUBBLE);
     expect(chips()).toEqual(["apps", "phone", "cloud"]);
-    expect([...host.querySelectorAll("[data-helper-step]")].map((node) => node.textContent)).toEqual(["Connect email & calendar", "Connect your phone", "Try Cloud"]);
+    expect([...host.querySelectorAll("[data-helper-step]")].map((node) => node.textContent)).toEqual(["Connect email & calendar", "Connect your phone", "Run bots 24/7"]);
     expect(f.followups, "only a first run asks for a follow-up").toEqual([]);
   });
 
@@ -319,8 +319,21 @@ describe("in Advanced mode", () => {
     expect(host.textContent).toContain(t("helperIntro.chief"));
     expect(host.querySelector('[data-helper-ask="helperIntro.ask.overview"]')).not.toBeNull();
     expect(chips()).toEqual(["bots", "apps", "phone", "cloud"]);
+    expect(host.querySelector('[data-helper-step="cloud"]')?.textContent).toBe("Run your bots 24/7 with MausBot Cloud");
     expect(host.querySelector("[data-helper-line]"), "no Simple bubbles").toBeNull();
     expect(f.followups).toEqual([]);
+  });
+
+  it("offers no Cloud step with Promotional messages off, and opens the step it does offer", async () => {
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { promotions: false } } };
+    await show();
+    expect(chips()).toEqual(["bots", "apps", "phone"]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    f.state = { ...f.state, config: { profile: { name: "" } } };
+    await show();
+    await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="cloud"]')!.click(); });
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_onboarding" });
   });
 
   it("drops the asks and setup once they were answered or dismissed, keeping what it said", async () => {

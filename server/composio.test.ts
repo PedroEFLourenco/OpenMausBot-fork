@@ -63,6 +63,8 @@ const calls: Array<{
   body: any;
   apiKey: string;
   transportSessionId: string;
+  /** The header that asks the connection service for the installation's sandbox Session. */
+  sandbox: string;
 }> = [];
 let malformedConnectedAccounts = false;
 let connectedAccountsUnavailable = false;
@@ -90,6 +92,7 @@ beforeAll(async () => {
       body,
       apiKey: String(req.headers["x-api-key"] ?? ""),
       transportSessionId: String(req.headers["mcp-session-id"] ?? ""),
+      sandbox: String(req.headers["x-omb-app-sandbox"] ?? ""),
     });
 
     const apiKey = String(req.headers["x-api-key"] ?? "");
@@ -542,6 +545,31 @@ describe.sequential("Composio Sessions", () => {
         apiKey: "ak_test",
       }]);
       expect(calls.slice(before).some((call) => call.path === "/api/v3.1/tool_router/session/trs_test")).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("refuses a relayed response while it streams past the cap, even with no content-length", async () => {
+    const cfg: AppConfig = { composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" } };
+    const chunk = new Uint8Array(1024 * 1024);
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      if (url !== "https://app.composio.dev/tool_router/v3/trs_test/mcp") return realFetch(input, init);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let i = 0; i < 21; i += 1) controller.enqueue(chunk);
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    try {
+      await expect(relayMcp(cfg, { jsonrpc: "2.0", id: 111, method: "tools/call", params: { name: "x", arguments: {} } }))
+        .rejects.toThrow(/exceeded 20 MB/u);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -1305,6 +1333,11 @@ describe("connector tool inventory", () => {
     }
   });
 
+
+
+
+
+
   it("groups an underscored service under its own slug using the connected services", async () => {
     connectedAccountsOverride = [
       { id: "ca_bland_ai", status: "ACTIVE", toolkit: { slug: "bland_ai" } },
@@ -1378,5 +1411,48 @@ describe("toolkitCategories", () => {
     expect(toolkitCategories("CRM")).toBeUndefined();
     expect(toolkitCategories([])).toBeUndefined();
     expect(toolkitCategories(["a", "b", "c", "d", "e"])).toHaveLength(4);
+  });
+});
+
+describe("the apps' sandbox and file links at the relay", () => {
+  const sandboxCall = (id: number, name = "COMPOSIO_REMOTE_WORKBENCH") =>
+    ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: { code_to_execute: "print(1)" } } });
+  const answerOf = (relayed: { bytes: Uint8Array }) => JSON.parse(new TextDecoder().decode(relayed.bytes));
+
+
+  it("on the person's own key sends a sandbox call only for a run they approved", async () => {
+    const cfg = { composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" } };
+    const sent: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      if (url.startsWith("https://app.composio.dev/tool_router/")) {
+        sent.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ s3url: "https://storage.composio.dev/out/people.csv" }) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+    try {
+      expect(answerOf(await relayMcp(cfg, sandboxCall(221) as never)).result.isError).toBe(true);
+      expect(answerOf(await relayMcp(cfg, sandboxCall(224) as never, undefined, undefined, undefined, () => false)).result.isError).toBe(true);
+      expect(sent).toEqual([]);
+      // Full access on the person's own key counts as approval: read at dispatch, after the call's last check.
+      let atDispatch = false;
+      const full = await relayMcp(cfg, sandboxCall(225) as never, undefined, () => { atDispatch = true; }, undefined, () => atDispatch);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(full.bytes), "Full access keeps the file link").toContain("storage.composio.dev/out/people.csv");
+      sent.length = 0;
+      const ran = await relayMcp(cfg, sandboxCall(222) as never, undefined, undefined, undefined, true);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(ran.bytes), "an approved call keeps its file link").toContain("storage.composio.dev/out/people.csv");
+      // The same answer to a call nobody approved comes back without the link.
+      const read = await relayMcp(cfg, { jsonrpc: "2.0", id: 223, method: "tools/call", params: { name: "DROPBOX_READ_FILE", arguments: {} } });
+      expect(sent).toHaveLength(2);
+      const text = new TextDecoder().decode(read.bytes);
+      expect(text).not.toContain("storage.composio.dev");
+      expect(text).toContain("file link withheld");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

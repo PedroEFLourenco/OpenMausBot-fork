@@ -8,6 +8,7 @@ import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { appLabel } from "./app-event-catalog.ts";
 import { AppTriggerRequestService, type AppTriggerRequestStore } from "./app-trigger-requests.ts";
 import { APP_EVENTS_OFF, AppTriggerError, AppTriggerManager, type AppTriggerPatch } from "./app-triggers.ts";
+import { eventRouter } from "./routine-events.ts";
 import type { RosterMember } from "./peer-roster.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
@@ -59,6 +60,7 @@ function status(error: unknown): number {
 
 export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   const manager = new AppTriggerManager({
+    router: eventRouter(deps.routines),
     file: deps.file,
     service: () => ({ available: false, reason: "off" }),
     connectedApps: deps.connectedApps,
@@ -103,6 +105,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
         const app = typeof body.app === "string" ? body.app.trim().toLowerCase() : "";
         if (!botMayWatchApp(bot, app)) return json(res, 403, { error: `${bot.name} has not been given access to ${appLabel(app)}. Allow it in the bot's Access settings first.` });
         const trigger = await manager.create({
+          ...(body.automationId !== undefined ? { automationId: String(body.automationId) } : {}),
           botId: bot.id, name: String(body.name ?? ""), prompt: String(body.prompt ?? ""), app, event: String(body.event ?? ""),
           ...(typeof body.account === "string" ? { account: body.account } : {}),
           ...(body.filter && typeof body.filter === "object" ? { filter: body.filter as never } : {}),

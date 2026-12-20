@@ -23,12 +23,14 @@ export function SecretRequestCard({
   color,
   threadId,
   message,
+  onSettled,
 }: {
   botId: string;
   botName?: string;
   color?: Bot["color"];
   threadId: string;
   message: Message;
+  onSettled?: () => void;
 }) {
   const dispatch = useStoreDispatch();
   const secret = message.secret!;
@@ -101,6 +103,7 @@ export function SecretRequestCard({
         method: "POST",
         body: JSON.stringify({ threadId }),
       });
+      onSettled?.();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -116,6 +119,7 @@ export function SecretRequestCard({
     try {
       await api(`${endpoint}/save`, { method: "POST", body: JSON.stringify({ threadId, value: value.trim() }) });
       setValue("");
+      onSettled?.();
       returnFocusToComposer();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
@@ -127,6 +131,7 @@ export function SecretRequestCard({
   const saveEmail = async ({ password, ...fields }: EmailConnectRequest): Promise<EmailConnectRefusal | null> => {
     try {
       await api(`${endpoint}/save`, { method: "POST", body: JSON.stringify({ threadId, value: password, ...fields }) });
+      onSettled?.();
       returnFocusToComposer();
       return null;
     } catch (error) {
@@ -138,6 +143,7 @@ export function SecretRequestCard({
   const saveOutgoing = async (fields: EmailOutgoingFields): Promise<string | null> => {
     try {
       await api(`${endpoint}/save`, { method: "POST", body: JSON.stringify({ threadId, ...fields }) });
+      onSettled?.();
       returnFocusToComposer();
       return null;
     } catch (error) {
@@ -168,6 +174,7 @@ export function SecretRequestCard({
         setSavedLocally(true);
       }
       await notifyProvided();
+      onSettled?.();
       returnFocusToComposer();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
@@ -176,11 +183,21 @@ export function SecretRequestCard({
     }
   };
 
-  const dismiss = () => {
-    void api(`${endpoint}/dismiss`, {
-      method: "POST",
-      body: JSON.stringify({ threadId }),
-    }).catch(() => {});
+  const dismiss = async () => {
+    if (saving) return;
+    setSaving(true);
+    setLocalError(null);
+    try {
+      await api(`${endpoint}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({ threadId }),
+      });
+      onSettled?.();
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (superseded) {
@@ -235,7 +252,7 @@ export function SecretRequestCard({
       icon={<KeyRound size={15} />}
       title={label}
       explanation={description}
-      onDismiss={dismiss}
+      onDismiss={() => void dismiss()}
       dismissLabel={t("notice.notNow")}
       stays
     >
@@ -263,7 +280,7 @@ export function SecretRequestCard({
           footer={<span className="flex items-center gap-1 text-[12px] text-ink-tertiary"><LockKeyhole size={11} /> {t("secretCard.email")}</span>}
         />
       ) : (<>
-        {custom && <VaultChoices kind="secret" botId={botId} botName={authorName} threadId={threadId} messageId={message.id} />}
+        {custom && <VaultChoices kind="secret" botId={botId} botName={authorName} threadId={threadId} messageId={message.id} onUsed={onSettled} />}
         <form onSubmit={(event) => void save(event)}>
           <div className="flex flex-wrap gap-2">
             <input

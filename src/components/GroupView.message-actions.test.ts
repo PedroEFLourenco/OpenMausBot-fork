@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import type { Bot, Group, Message } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), canWrite: true as boolean | null, config: null as { tts: { configured: boolean; ready: boolean; voice: string } } | null }));
@@ -66,6 +67,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  setAdvancedMode(false);
   flushSync(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -94,8 +96,9 @@ describe("room message actions", () => {
     expect(closed).toMatch(/<span role="img" aria-label="Thumbs up: yes, go ahead: Ada"/);
   });
 
-  it("puts read aloud (with its setup hint while no voice is set up), raw markdown and pin in a room reply's more menu", () => {
+  it("puts read aloud (with its setup hint while no voice is set up), raw markdown and pin in a room reply's more menu in Advanced", () => {
     vi.unstubAllGlobals();
+    setAdvancedMode(true);
     const messages = [text("a", "bot", "The build is green")];
     flushSync(() => root.render(createElement(Transcript, {
       group: { ...room, messages }, members: [lead], locale: "en", messages, transcript: messages, onReply: () => {},
@@ -123,8 +126,9 @@ describe("room message actions", () => {
     expect(button?.disabled).toBe(false);
     flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click());
     const items = [...host.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].map((item) => item.textContent);
-    expect(items).toEqual(expect.arrayContaining(["Show raw markdown", "Pin message"]));
+    expect(items).toContain("Pin message");
     expect(items).not.toContain("Read this aloud");
+    for (const developerRow of ["Show raw markdown", "Copy message ID"]) expect(items, "Simple hides a developer's row").not.toContain(developerRow);
   });
 
   it("copies a person's message and folds a long one", () => {
@@ -148,7 +152,7 @@ describe("room message actions", () => {
     expect(html.match(/aria-label="Save a copy of notes\.md"/g)).toHaveLength(1);
     expect(html).toContain('aria-label="1 attachment"');
     expect(html.match(/aria-label="Save a copy of report\.pdf"/g)).toHaveLength(1);
-    expect(html).toMatch(/<section[^>]*class="mt-2\.5 /);
+    expect(html, "the files stand under the reply's bubble as a card of their own").toMatch(/data-reply-bubble.*<section[^>]*class="[^"]* mt-0 w-full"/s);
     expect(html).toContain('data-testid="message-actions"');
     expect(html).toContain("Reply to message");
     expect(html).toContain('aria-haspopup="menu"');
