@@ -69,6 +69,22 @@ function workingHint(update: ForkUpdateStatus): string | undefined {
   return [progress, step].filter(Boolean).join(" · ") || undefined;
 }
 
+function PrepareProgressBar({ value }: { value: number }) {
+  const percent = Math.max(0, Math.min(100, Math.round(value)));
+  return (
+    <div
+      className="mt-2 h-1.5 overflow-hidden rounded-full bg-control"
+      role="progressbar"
+      aria-label="Update progress"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+    >
+      <div className="ui-progress-value h-full rounded-full bg-accent" style={{ transform: `scaleX(${percent / 100})` }} />
+    </div>
+  );
+}
+
 function versionLine(entry: { version?: string; commit?: string | null; label?: string | null }): string {
   const kind = entry.label === "official" ? "Official app" : "Fork build";
   return `${kind} ${entry.version ?? ""}${entry.commit ? ` · ${short(entry.commit)}` : ""}`.trim();
@@ -129,6 +145,8 @@ export function ForkSettings() {
     void send(path, "POST", body);
   };
   const conflictHint = conflictProgress(update);
+  const preparing = update.state === "running" || update.state === "installing";
+  const preparePercent = typeof update.prepareProgress === "number" ? update.prepareProgress : 0;
   const updateLine = [STATE_LABEL[update.state] ?? update.state, update.state === "running" && conflictHint, update.state !== "conflict" && update.message, update.version && `Version ${update.version}.`,
     update.state === "available" && update.behind && `${update.behind} new official ${update.behind === 1 ? "commit" : "commits"}.`,
     update.upstreamSubject && `Latest official change: ${update.upstreamSubject}.`, (update.fixedBy ?? (update.fixedByClaude && "Claude Code")) && `${update.fixedBy ?? "Claude Code"} fixed conflicts in this update.`,
@@ -140,7 +158,7 @@ export function ForkSettings() {
     <SettingsGroup label="Updates" block="fork-updates" footnote={error ?? undefined}
       description="This build comes from your fork. Check for updates only looks at the official source. Prepare update merges it into your fork, keeps your privacy and token changes, runs the checks and builds the app, with the AI you choose if conflict fixing is on. Nothing installs until you click Install and restart.">
       <SettingsRows selectWidth={240}>
-        <SettingRow title="Official updates" subtitle={updateLine}>
+        <SettingRow title="Official updates" subtitle={<>{updateLine}{preparing ? <PrepareProgressBar value={preparePercent} /> : null}</>}>
           {update.state === "ready"
             ? <button type="button" className="ui-button" onClick={() => startUpdate("/api/fork/update/install")}>Install and restart</button>
             : busy

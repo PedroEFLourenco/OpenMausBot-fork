@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { defaultForkSettings, effectiveEgressMode, forkPaths, normalizeForkSettings, readForkSettings, startLoggingPeriod, updateForkSettings, writeForkSettings } from "./fork-build.mjs";
 import { APPROVED_HOSTS, createEgressPolicy, decideHost, isBlockedHost, isLocalHost, readEgressLog } from "./fork-egress-policy.mjs";
-import { checkOutcome, nightlyPlist, PREPARE_ACTION, readUpdateStatus, scriptAction, startUpdateAction, syncNightlyJob } from "./fork-update-control.mjs";
+import { applyPrepareProgress, checkOutcome, computePrepareProgress, nightlyPlist, PREPARE_ACTION, readUpdateStatus, scriptAction, startUpdateAction, syncNightlyJob } from "./fork-update-control.mjs";
 import { isAppPage } from "./fork-egress-guard.mjs";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-fork-"));
@@ -213,6 +213,74 @@ test("a running status whose process is gone reads as failed", () => {
     assert.equal(readUpdateStatus(dir).state, "failed");
     writeFileSync(paths.status, JSON.stringify({ state: "running", pid: process.pid }));
     assert.equal(readUpdateStatus(dir).state, "running");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("prepare progress rises from an early step to a later one, and when remaining conflicts drop", () => {
+  const fetch = computePrepareProgress({ state: "running", step: "fetch" });
+  const merge = computePrepareProgress({ state: "running", step: "merge" });
+  const conflicts = computePrepareProgress({ state: "running", step: "conflicts", conflicts: ["a", "b", "c", "d"], conflictTotal: 4 });
+  const fewer = computePrepareProgress({ state: "running", step: "conflicts", conflicts: ["a"], conflictTotal: 4 });
+  const review = computePrepareProgress({ state: "running", step: "conflicts (review)", conflictPhase: "reviewing" });
+  const build = computePrepareProgress({ state: "running", step: "build" });
+  const swap = computePrepareProgress({ state: "installing", step: "swap" });
+  assert.ok(fetch < merge, "merge is further than fetch");
+  assert.ok(merge < conflicts, "conflict work is further than merge");
+  assert.ok(conflicts < fewer, "fewer remaining files raise conflict progress");
+  assert.ok(fewer < review, "review is further than unfinished fixing");
+  assert.ok(review < build, "build is further than review");
+  assert.ok(build < swap, "install swap is further than build");
+  assert.equal(computePrepareProgress({ state: "ready", step: "build" }), undefined);
+});
+
+test("prepare progress follows the real prepare step order and does not stall", () => {
+  const steps = [
+    { state: "running", step: "fetch" },
+    { state: "running", step: "worktree" },
+    { state: "running", step: "merge" },
+    { state: "running", step: "conflicts", conflicts: ["a.txt", "b.txt"], conflictTotal: 2 },
+    { state: "running", step: "conflicts", conflicts: [], conflictTotal: 2 },
+    { state: "running", step: "conflicts (review)", conflictPhase: "reviewing" },
+    { state: "running", step: "install packages" },
+    { state: "running", step: "held hosts" },
+    { state: "running", step: "privacy guard" },
+    { state: "running", step: "typecheck" },
+    { state: "running", step: "lint" },
+    { state: "running", step: "translations" },
+    { state: "running", step: "key tests" },
+    { state: "running", step: "desktop tests" },
+    { state: "running", step: "build" },
+    { state: "running", step: "sign" },
+    { state: "running", step: "stage" },
+    { state: "installing", step: "swap" },
+    { state: "installing", step: "record" },
+  ];
+  let prev = {};
+  let last = -1;
+  for (const status of steps) {
+    const next = applyPrepareProgress({ ...status }, prev);
+    assert.ok(next.prepareProgress > last, `${status.step} stayed at ${next.prepareProgress} after ${last}`);
+    prev = next;
+    last = next.prepareProgress;
+  }
+});
+
+test("a running status file without prepareProgress still reads a usable percentage", () => {
+  const dir = scratch();
+  try {
+    const paths = forkPaths(dir);
+    mkdirSync(paths.updates, { recursive: true });
+    writeFileSync(paths.status, JSON.stringify({
+      state: "running", pid: process.pid, step: "conflicts", conflicts: ["a.txt", "b.txt"], conflictTotal: 4, conflictTurn: 1,
+    }));
+    const status = readUpdateStatus(dir);
+    assert.equal(status.state, "running");
+    assert.equal(typeof status.prepareProgress, "number");
+    assert.ok(status.prepareProgress > computePrepareProgress({ state: "running", step: "fetch" }));
+    writeFileSync(paths.status, JSON.stringify({ state: "ready", pid: process.pid, prepareProgress: 90 }));
+    assert.equal(readUpdateStatus(dir).prepareProgress, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

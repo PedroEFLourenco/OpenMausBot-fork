@@ -147,6 +147,88 @@ export function runJobPlist({ node, script, args, cwd, env, log }) {
 `;
 }
 
+const PREPARE_STEP_FLOOR = {
+  fetch: 2,
+  worktree: 8,
+  merge: 12,
+  "merge-review": 16,
+  conflicts: 20,
+  "conflicts-review": 48,
+  "install packages": 54,
+  "held hosts": 58,
+  "privacy guard": 62,
+  typecheck: 66,
+  lint: 70,
+  translations: 74,
+  "key tests": 78,
+  "desktop tests": 82,
+  build: 86,
+  sign: 90,
+  stage: 94,
+  swap: 97,
+  record: 99,
+  rollback: 50,
+};
+
+const PREPARE_STEP_NEXT = {
+  fetch: 8,
+  worktree: 12,
+  merge: 16,
+  "merge-review": 20,
+  conflicts: 48,
+  "conflicts-review": 54,
+  "install packages": 58,
+  "held hosts": 62,
+  "privacy guard": 66,
+  typecheck: 70,
+  lint: 74,
+  translations: 78,
+  "key tests": 82,
+  "desktop tests": 86,
+  build: 90,
+  sign: 94,
+  stage: 97,
+  swap: 99,
+  record: 100,
+  rollback: 99,
+};
+
+function prepareStepKey(step) {
+  const text = String(step ?? "");
+  if (text.startsWith("conflicts (review")) return "conflicts-review";
+  if (text.startsWith("conflicts")) return "conflicts";
+  if (text.startsWith("merge (review")) return "merge-review";
+  if (text.startsWith("merge")) return "merge";
+  return text;
+}
+
+/** Maps a running or installing status to 0–100 from the current step and remaining conflict files. */
+export function computePrepareProgress(status) {
+  if (status?.state !== "running" && status?.state !== "installing") return undefined;
+  const key = prepareStepKey(status.step);
+  const floor = PREPARE_STEP_FLOOR[key] ?? (status.state === "installing" ? 97 : 2);
+  const next = PREPARE_STEP_NEXT[key] ?? Math.min(100, floor + 4);
+  if (key !== "conflicts") return floor;
+  const remaining = Array.isArray(status.conflicts) ? status.conflicts.length : 0;
+  const total = Number.isInteger(status.conflictTotal) && status.conflictTotal > 0 ? status.conflictTotal : Math.max(remaining, 1);
+  const done = Math.max(0, Math.min(total, total - remaining));
+  const span = Math.max(1, next - floor - 1);
+  return Math.min(next - 1, floor + Math.round((done / total) * span));
+}
+
+export function applyPrepareProgress(next, prev = {}) {
+  if (next.state !== "running" && next.state !== "installing") {
+    delete next.prepareProgress;
+    return next;
+  }
+  const computed = computePrepareProgress(next) ?? 0;
+  const floor = (prev.state === "running" || prev.state === "installing") && typeof prev.prepareProgress === "number"
+    ? prev.prepareProgress
+    : 0;
+  next.prepareProgress = Math.max(0, Math.min(100, Math.max(floor, computed)));
+  return next;
+}
+
 export function readUpdateStatus(dataDir) {
   const file = forkPaths(dataDir).status;
   if (!existsSync(file)) return { state: "idle" };
@@ -157,7 +239,17 @@ export function readUpdateStatus(dataDir) {
     return { state: "idle" };
   }
   if ((status.state === "running" || status.state === "installing") && !processAlive(status.pid)) {
-    return { ...status, state: "failed", message: "The update stopped before it finished; see the log." };
+    const failed = { ...status, state: "failed", message: "The update stopped before it finished; see the log." };
+    delete failed.prepareProgress;
+    return failed;
+  }
+  if ((status.state === "running" || status.state === "installing") && typeof status.prepareProgress !== "number") {
+    return { ...status, prepareProgress: computePrepareProgress(status) };
+  }
+  if (status.state !== "running" && status.state !== "installing" && "prepareProgress" in status) {
+    const next = { ...status };
+    delete next.prepareProgress;
+    return next;
   }
   return status;
 }

@@ -21,8 +21,10 @@ import { fileURLToPath } from "node:url";
 
 import { FORK_BRANCH, UPSTREAM_URL, defaultDataDir, forkPaths, readForkSettings, updateForkSettings } from "../electron/fork-build.mjs";
 import { APPROVED_HOSTS, isBlockedHost } from "../electron/fork-egress-policy.mjs";
+import { cleanReviewBrief, conflictFixBrief, conflictReviewBrief, restoreForkFeaturesBrief } from "../electron/fork-conflict-briefs.mjs";
+import { runFixerSession } from "../electron/fork-fixer-session.mjs";
 import { askInTurn, FIXER_PROGRAMS, fixerChain, fixerCommand, fixerLabel, fixerRunFailure } from "../electron/fork-fixers.mjs";
-import { brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
+import { applyPrepareProgress, brokenVersions, checkOutcome, KEPT_VERSIONS, listVersions, needsHandOff, NIGHTLY_LABEL, PREPARE_ACTION, readInstalled, readUpdateStatus, RUN_JOB_ENV, RUN_LABEL, runJobPlist, scriptAction, syncNightlyJob, VERSION_ID } from "../electron/fork-update-control.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const SCRIPT_ROOT = join(dirname(SCRIPT), "..");
@@ -72,7 +74,8 @@ function log(message) {
 }
 
 function setStatus(patch, replace = false) {
-  const next = { ...(replace ? {} : rawStatus()), notice: undefined, ...patch, pid: process.pid, updatedAt: new Date().toISOString() };
+  const prev = replace ? {} : rawStatus();
+  const next = applyPrepareProgress({ ...prev, notice: undefined, ...patch, pid: process.pid, updatedAt: new Date().toISOString() }, prev);
   writeFileSync(paths.status, `${JSON.stringify(next, null, 2)}\n`);
   return next;
 }
@@ -234,14 +237,38 @@ const usedUp = (chain) => {
 
 /** The AIs that answered during this run, for the status. */
 const answeredBy = new Set();
+let aiTurn = 0;
+
+function remainingConflicts(cwd) {
+  const gitOut = (args) => spawnSync("git", args, { cwd, encoding: "utf8" }).stdout ?? "";
+  const unmerged = gitOut(["diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);
+  const marked = gitOut(["grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"]).split("\n").filter(Boolean);
+  return [...new Set([...unmerged, ...marked])].sort();
+}
+
+function refreshLivePrepareStatus() {
+  const current = rawStatus();
+  if (current.state !== "running" && current.state !== "installing") return;
+  const patch = {};
+  if (current.conflictPhase || String(current.step ?? "").startsWith("conflicts") || String(current.step ?? "").startsWith("merge")) {
+    try {
+      patch.conflicts = remainingConflicts(paths.work);
+    } catch {}
+  }
+  setStatus(patch);
+}
 
 /** One AI's CLI, headless in the update worktree. Edits only; no commits, no network tools, no pushes. */
-function askFixer(fixer, cwd, prompt) {
+async function askFixer(fixer, cwd, prompt) {
   const { program, args, env } = fixerCommand(fixer, prompt, cwd);
+  aiTurn += 1;
+  setStatus({ conflictTurn: aiTurn });
   log(`asking ${fixer.name}${fixer.model ? ` (${fixer.model}${fixer.effort ? `, ${fixer.effort}` : ""})` : ""}`);
-  const result = run(...launch(program, args), { cwd, env, allowFail: true, capture: true });
+  const [command, commandArgs] = launch(program, args);
+  log(`$ ${[command, ...commandArgs].join(" ")}${cwd ? `   (in ${cwd})` : ""}`);
+  const result = await runFixerSession({ command, args: commandArgs, cwd, env, onTick: refreshLivePrepareStatus });
   appendFileSync(paths.log, `${result.stderr.slice(-8_000)}${result.stdout.slice(-20_000)}`);
-  log(result.timedOut ? `${fixer.name} ran out of time` : `${fixer.name} finished with exit ${result.code}`);
+  log(`${fixer.name} finished with exit ${result.code}`);
   return result;
 }
 
@@ -249,7 +276,7 @@ const stoppedEarly = ({ fixer, run }) => `${fixerLabel(fixer)} stopped before it
 
 /** Asks the fixer in `chain` with the fork's invariants as its brief. `restart` undoes its edits when usage runs out.
  * Returns that AI and its run, or the same with `usageExhausted` when usage ran out, or null when no fixer ran. */
-function askFixers(chain, cwd, task, restart) {
+async function askFixers(chain, cwd, task, restart) {
   const prompt = [
     "You are updating a fork of OpenMausBot with the official source. Read docs/fork/INVARIANTS.md first and keep every",
     "rule in it. Keep every fork feature. Upstream's other changes must be kept as upstream wrote them, unless that would",
@@ -258,7 +285,7 @@ function askFixers(chain, cwd, task, restart) {
     "",
     task,
   ].join("\n");
-  const answer = askInTurn(chain, (each) => askFixer(each, cwd, prompt), { log: (line) => log(line), restart });
+  const answer = await askInTurn(chain, (each) => askFixer(each, cwd, prompt), { log: (line) => log(line), restart });
   if (answer && !answer.usageExhausted) answeredBy.add(answer.fixer.name);
   return answer;
 }
@@ -288,58 +315,6 @@ function stageCleanConflicts(cwd) {
   for (const file of unmergedFiles(cwd)) {
     if (!marked.has(file)) git(cwd, ["add", "--", file], { allowFail: true });
   }
-}
-
-function conflictFixBrief(files, { pass, started }) {
-  const list = (paths, limit = 40) => {
-    const shown = paths.slice(0, limit);
-    const more = paths.length > limit ? `\n… and ${paths.length - limit} more.` : "";
-    return `${shown.map((file) => `- ${file}`).join("\n")}${more}`;
-  };
-  if (pass === 1) {
-    return [
-      "A `git merge upstream/main` stopped with conflicts in these files:",
-      list(files),
-      "Resolve every conflict: keep upstream's new behaviour and every fork feature together. Where upstream changed a",
-      "file the fork deleted, keep it deleted unless the fork's code now needs it; then remove the analytics or Cloud parts.",
-      "Work through the whole list. Run `pnpm typecheck` when you can. Leave no `<<<<<<<` markers.",
-      "Stage nothing; the updater commits when every conflict is gone.",
-    ].join("\n");
-  }
-  return [
-    `After pass ${pass - 1} of conflict fixing, ${files.length} of the original ${started} files still have conflict`,
-    "markers or are unmerged. Finish them now:",
-    list(files),
-    "Do not stop until every file above is clean. Stage nothing; the updater commits when all are resolved.",
-  ].join("\n");
-}
-
-function conflictReviewBrief({ certifyRound, started }) {
-  return [
-    `Review pass ${certifyRound}: the fixer reported no conflict markers or unmerged paths left.`,
-    `The merge started with ${started} conflicted files. Read docs/fork/INVARIANTS.md and verify every fork feature is still`,
-    "present and works with upstream's new behaviour. If a fork feature was dropped or broken, restore it now.",
-    `If everything is correct, write exactly ok to ${CONFLICT_REVIEW_FILE} in the repo root (one line, nothing else).`,
-    "Do not stage or commit. The updater continues only after that file contains ok and git still shows no conflict markers.",
-  ].join("\n");
-}
-
-function cleanReviewBrief({ certifyRound }) {
-  return [
-    `Review pass ${certifyRound}: the official source merged with no conflicts.`,
-    "Read docs/fork/INVARIANTS.md and verify every fork feature is still present and works with upstream's new behaviour.",
-    "If a fork feature was dropped or broken, restore it now.",
-    `If everything is correct, write exactly ok to ${CONFLICT_REVIEW_FILE} in the repo root (one line, nothing else).`,
-    "Do not stage or commit. The updater continues only after that file contains ok and git still shows no conflict markers.",
-  ].join("\n");
-}
-
-function restoreForkFeaturesBrief() {
-  return [
-    "The merge review did not certify that every fork feature is still present.",
-    "Read docs/fork/INVARIANTS.md. Restore every fork feature that is missing or broken, and keep upstream's new behaviour.",
-    "Leave no conflict markers. Stage nothing; the updater continues after the next review.",
-  ].join("\n");
 }
 
 function reviewCertified(cwd) {
@@ -383,7 +358,7 @@ function abortMerge() {
   discardEdits(paths.work);
 }
 
-function reviewCleanMerge(settings) {
+async function reviewCleanMerge(settings) {
   const chain = fixers(settings);
   if (!chain.length) {
     log(settings.updates.fixConflicts
@@ -399,10 +374,9 @@ function reviewCleanMerge(settings) {
     setStatus({
       step: certifyRound === 1 ? "merge (review)" : `merge (review ${certifyRound})`,
       conflictPhase: "reviewing",
-      conflictTurn: certifyRound,
       conflictRound: certifyRound,
     });
-    const review = askFixers(chain, paths.work, cleanReviewBrief({ certifyRound }), () => discardEdits(paths.work));
+    const review = await askFixers(chain, paths.work, cleanReviewBrief({ certifyRound, reviewFile: CONFLICT_REVIEW_FILE }), () => discardEdits(paths.work));
     if (!review || review.usageExhausted) {
       discardEdits(paths.work);
       const reason = review?.usageExhausted ? usageStopped(review.fixer, review.run) : usedUp(chain);
@@ -423,7 +397,7 @@ function reviewCleanMerge(settings) {
       return true;
     }
     log(`merge review ${certifyRound}: not certified yet`);
-    const restore = askFixers(chain, paths.work, restoreForkFeaturesBrief(), () => discardEdits(paths.work));
+    const restore = await askFixers(chain, paths.work, restoreForkFeaturesBrief(), () => discardEdits(paths.work));
     if (!restore || restore.usageExhausted) {
       discardEdits(paths.work);
       const reason = restore?.usageExhausted ? usageStopped(restore.fixer, restore.run) : usedUp(chain);
@@ -437,12 +411,12 @@ function reviewCleanMerge(settings) {
   }
 }
 
-function mergeUpstream(settings) {
+async function mergeUpstream(settings) {
   if (startMerge().code === 0) return reviewCleanMerge(settings);
   const started = conflictFiles(paths.work);
   if (!started.length) throw new StepFailed("merge", "git merge failed without conflicts; see the log");
   log(`conflicts in ${started.length} files: ${started.join(", ")}`);
-  setStatus({ step: "conflicts", conflicts: started });
+  setStatus({ step: "conflicts", conflicts: started, conflictTotal: started.length });
   const chain = fixers(settings);
   if (!chain.length) {
     abortMerge();
@@ -465,11 +439,11 @@ function mergeUpstream(settings) {
       setStatus({
         step: certifyRound === 1 && passes === 1 ? "conflicts" : `conflicts (fix pass ${passes}, round ${certifyRound})`,
         conflictPhase: "fixing",
-        conflictTurn: passes,
         conflictRound: certifyRound,
         conflicts: files,
+        conflictTotal: started.length,
       });
-      const answer = askFixers(chain, paths.work, conflictFixBrief(files, { pass: passes, started: started.length }), certifyRound === 1 && passes === 1 ? resetMerge : () => {});
+      const answer = await askFixers(chain, paths.work, conflictFixBrief(files, { pass: passes, started: started.length }), certifyRound === 1 && passes === 1 ? resetMerge : () => {});
       if (!answer || answer.usageExhausted) {
         abortMerge();
         const reason = answer?.usageExhausted ? usageStopped(answer.fixer, answer.run) : usedUp(chain);
@@ -488,12 +462,12 @@ function mergeUpstream(settings) {
     setStatus({
       step: certifyRound === 1 ? "conflicts (review)" : `conflicts (review ${certifyRound})`,
       conflictPhase: "reviewing",
-      conflictTurn: certifyRound,
       conflictRound: certifyRound,
-      conflicts: started,
+      conflicts: remainingConflicts(paths.work),
+      conflictTotal: started.length,
     });
     clearConflictReview(paths.work);
-    const review = askFixers(chain, paths.work, conflictReviewBrief({ certifyRound, started: started.length }), () => {});
+    const review = await askFixers(chain, paths.work, conflictReviewBrief({ certifyRound, started: started.length, reviewFile: CONFLICT_REVIEW_FILE }), () => {});
     if (!review || review.usageExhausted) {
       abortMerge();
       const reason = review?.usageExhausted ? usageStopped(review.fixer, review.run) : usedUp(chain);
@@ -550,14 +524,14 @@ function holdHosts(cwd, hosts, upstream) {
 }
 
 /** The chosen AI makes the desktop app work with the held hosts blocked, where it calls them at all. */
-function keepWorkingWithout(cwd, hosts, settings) {
+async function keepWorkingWithout(cwd, hosts, settings) {
   const chain = fixers(settings);
   if (!chain.length) {
     log("no AI fixes this update: the held hosts stay blocked with no code change");
     return false;
   }
   setStatus({ step: "held hosts" });
-  const answer = askFixers(chain, cwd, [
+  const answer = await askFixers(chain, cwd, [
     `The official source now names these hosts, which the fork has not reviewed: ${hosts.join(", ")}.`,
     "They are recorded in electron/fork-held-hosts.json, and the fork's network guard refuses every request to them from",
     "the desktop app and its server, in every guard mode except off.",
@@ -600,13 +574,13 @@ function runChecks(cwd) {
   return null;
 }
 
-function checkOrRepair(cwd, settings) {
+async function checkOrRepair(cwd, settings) {
   const failed = runChecks(cwd);
   if (!failed) return false;
   log(`check failed: ${failed.name}`);
   const chain = fixers(settings);
   if (!chain.length) throw new StepFailed(failed.name, `The ${failed.name} check failed; see the log.`);
-  const answer = askFixers(chain, cwd, [
+  const answer = await askFixers(chain, cwd, [
     `After merging upstream, the "${failed.name}" check fails. Its output ends with:`,
     "```", failed.output, "```",
     "Fix the cause without dropping a fork feature, without weakening a test, a lint rule or the privacy guard, and without breaking upstream behaviour.",
@@ -705,6 +679,7 @@ async function prepare() {
   if (refuseOverCutOffInstall()) return;
   const settings = readForkSettings(dataDir);
   const repo = repoRoot();
+  aiTurn = 0;
   setStatus({ state: "running", step: "fetch", startedAt: new Date().toISOString() }, true);
   ensureUpstream(repo);
   const upstream = git(repo, ["rev-parse", "upstream/main"]).stdout.trim();
@@ -715,15 +690,15 @@ async function prepare() {
   }
   setStatus({ step: "merge", upstream, upstreamSubject });
   prepareWorktree(repo);
-  const resolved = mergeUpstream(settings);
+  const resolved = await mergeUpstream(settings);
   build(paths.work);
   const hosts = await newHosts(paths.work);
   let adapted = false;
   if (hosts.length) {
     holdHosts(paths.work, hosts, upstream);
-    adapted = keepWorkingWithout(paths.work, hosts, settings);
+    adapted = await keepWorkingWithout(paths.work, hosts, settings);
   }
-  const repaired = checkOrRepair(paths.work, settings);
+  const repaired = await checkOrRepair(paths.work, settings);
   const appPath = buildApp(paths.work);
   const merged = git(paths.work, ["rev-parse", "HEAD"]).stdout.trim();
   const version = JSON.parse(readFileSync(join(paths.work, "package.json"), "utf8")).version;
@@ -731,7 +706,7 @@ async function prepare() {
   const fixedBy = resolved || repaired || adapted ? [...answeredBy].join(", ") || undefined : undefined;
   return setStatus({
     state: "ready", step: undefined, merged, version, appPath, fixedBy, heldHosts: hosts, finishedAt: new Date().toISOString(),
-    conflicts: undefined, conflictPhase: undefined, conflictTurn: undefined, conflictRound: undefined,
+    conflicts: undefined, conflictPhase: undefined, conflictTurn: undefined, conflictRound: undefined, conflictTotal: undefined, prepareProgress: undefined,
   });
 }
 

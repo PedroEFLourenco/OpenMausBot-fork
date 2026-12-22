@@ -83,12 +83,23 @@ describe("the fork's Updates settings", () => {
 
   it("shows conflict fix and review progress while an update is preparing", async () => {
     calls.state = "running";
-    calls.update = { conflictPhase: "reviewing", conflictTurn: 2, conflictRound: 1 };
+    calls.update = { conflictPhase: "reviewing", conflictTurn: 2, conflictRound: 1, prepareProgress: 50 };
     await show("running");
     const group = host.querySelector('[data-settings-block="fork-updates"]')!;
     expect(group.textContent).toContain("Reviewing merge conflicts · turn 2");
     const working = group.querySelector("button.ui-button[disabled]")!;
     expect(working.getAttribute("title")).toContain("Reviewing merge conflicts");
+    const bar = group.querySelector('[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(bar.querySelector(".ui-progress-value")).not.toBeNull();
+  });
+
+  it("shows a progress bar while installing, and hides it when prepare is idle", async () => {
+    calls.update = { prepareProgress: 97 };
+    await show("installing");
+    expect(host.querySelector('[data-settings-block="fork-updates"] [role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("97");
+    await show("ready");
+    expect(host.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it("prepares only on the Prepare update click; every other button and switch posts something else", async () => {

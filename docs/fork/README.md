@@ -102,7 +102,9 @@ Appearance; search Settings for "custom" to find it.
   every fork feature is still present. Preparation continues only after the reviewer writes `ok` to
   `.omb-conflict-review` and git still shows no conflicts. If certification fails, fixing runs again. While this runs,
   Settings shows whether the updater is fixing or reviewing and the current turn number (hover **Working…** for the
-  same detail).
+  same detail). The turn counts every ask to the chosen AI in this prepare, so it keeps rising after the first fix
+  pass and does not reset when a new review round starts. Custom settings → Updates also shows a progress bar that
+  moves during prepare and install.
 - An AI that fails for another reason does not hand the task on: the updater drops its edits and the update stops. A fix
   or review session has no wall-clock limit; the updater does not stop it because an hour passed.
 

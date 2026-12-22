@@ -190,11 +190,11 @@ export function fixerOutputTail({ stdout = "", stderr = "" } = {}, max = 400) {
 /** Asks each fixer in `chain` in turn until one runs without its usage running out. `ask` runs one and returns its run;
  * `restart` puts the work back as it was before the next one starts. Returns the fixer that answered and its run, or
  * null when every one's usage ran out. */
-export function askInTurn(chain, ask, { log = () => {}, restart = () => {} } = {}) {
+export async function askInTurn(chain, ask, { log = () => {}, restart = () => {} } = {}) {
   let last = null;
   for (const [index, fixer] of chain.entries()) {
     if (index > 0) restart();
-    const run = ask(fixer);
+    const run = await ask(fixer);
     last = { fixer, run };
     if (!usageExhausted(run)) return { fixer, run };
     log(`${fixer.name}'s usage ran out`);

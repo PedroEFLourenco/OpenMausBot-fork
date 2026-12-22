@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -108,6 +108,34 @@ function fixture({ conflict = true } = {}) {
     "fi",
     "exit 0",
   ].join("\n"));
+  const slow = program("slow", [
+    `if ${reviewPrompt}; then`,
+    '  grep -q "^<<<<<<<" a.txt && exit 3',
+    "  echo ok > .omb-conflict-review",
+    `elif ${conflictPrompt}; then`,
+    "  sleep 1",
+    '  printf "resolved\\n" > a.txt',
+    "  git add a.txt",
+    "  sleep 3",
+    `elif case "$*" in ${TASK.held}) true;; *) false;; esac; then`,
+    "  echo kept > held-fix.txt",
+    `elif case "$*" in ${TASK.check}) true;; *) false;; esac; then`,
+    "  [ -e fixed.txt ] || echo ok > fixed.txt",
+    "fi",
+  ].join("\n"));
+  const unstaged = program("unstaged", [
+    `if ${reviewPrompt}; then`,
+    '  grep -q "^<<<<<<<" a.txt && exit 3',
+    "  echo ok > .omb-conflict-review",
+    `elif ${conflictPrompt}; then`,
+    '  printf "resolved\\n" > a.txt',
+    "  sleep 3",
+    `elif case "$*" in ${TASK.held}) true;; *) false;; esac; then`,
+    "  echo kept > held-fix.txt",
+    `elif case "$*" in ${TASK.check}) true;; *) false;; esac; then`,
+    "  [ -e fixed.txt ] || echo ok > fixed.txt",
+    "fi",
+  ].join("\n"));
   const stubborn = program("stubborn", [
     `if ${reviewPrompt}; then`,
     '  grep -q "^resolved" a.txt || exit 3',
@@ -135,7 +163,7 @@ function fixture({ conflict = true } = {}) {
     .filter((name) => name !== "pnpm");
   const log = () => readFileSync(forkPaths(data).log, "utf8");
   const work = forkPaths(data).work;
-  return { root, data, fork, work, out, resolves, broken, markers, stubborn, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, data, fork, work, bin, out, resolves, broken, markers, stubborn, slow, unstaged, settings, run, status, asked, log, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("only the chosen AI fixes conflicts, even when another AI is in fixerBackups", () => {
@@ -189,6 +217,72 @@ test("when usage runs out on a custom command, the status names it and quotes th
     assert.deepEqual(f.asked().map((name) => name.split(" ")[0]), ["used-up"]);
     assert.equal(f.status().state, "conflict");
     assert.match(f.status().message, /usage, credit or rate limit ran out \(You've hit your usage limit/i);
+  } finally {
+    f.done();
+  }
+});
+
+test("after the first fix pass, the next AI session reports a turn past 1", async () => {
+  const f = fixture();
+  try {
+    f.settings({ fixer: fixer("slow", "codex", f.slow) });
+    const child = spawn(process.execPath, [SCRIPT, "prepare-update"], {
+      env: { ...process.env, ...GIT_ENV, PATH: `${f.bin}:${process.env.PATH}`, OMB_DATA_DIR: f.data },
+    });
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    const seen = [];
+    const started = Date.now();
+    while (child.exitCode === null && child.signalCode === null && Date.now() - started < 90_000) {
+      try { seen.push(f.status()); } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const code = await closed;
+    assert.equal(code, 0, f.log());
+    assert.equal(f.status().state, "ready");
+    assert.ok(seen.some((status) => status.conflictPhase === "reviewing" && status.conflictTurn > 1), "review after the first fix reports turn > 1");
+    const live = seen.filter((status) => status.state === "running" && status.conflictPhase === "fixing");
+    const before = live.find((status) => (status.conflicts?.length ?? 0) > 0);
+    const afterDrop = live.find((status) => before && status.updatedAt !== before.updatedAt && (status.conflicts?.length ?? 0) < (before.conflicts?.length ?? 0));
+    assert.ok(before, "fixing starts with conflicted files");
+    assert.ok(afterDrop, "status.json changes remaining files while the fixer is still running");
+    assert.ok((afterDrop.prepareProgress ?? 0) > (before.prepareProgress ?? 0), "progress moves when remaining files drop");
+    const fetchProgress = seen.find((status) => status.step === "fetch")?.prepareProgress;
+    const laterProgress = seen.find((status) => status.step === "conflicts" || String(status.step ?? "").startsWith("conflicts"))?.prepareProgress;
+    if (typeof fetchProgress === "number" && typeof laterProgress === "number") assert.ok(laterProgress > fetchProgress);
+    else assert.ok(seen.some((status) => (status.prepareProgress ?? 0) > (seen.find((each) => typeof each.prepareProgress === "number")?.prepareProgress ?? 0)));
+  } finally {
+    f.done();
+  }
+});
+
+test("an unmerged file with no conflict markers still counts as remaining", async () => {
+  const f = fixture();
+  try {
+    f.settings({ fixer: fixer("unstaged", "codex", f.unstaged) });
+    const child = spawn(process.execPath, [SCRIPT, "prepare-update"], {
+      env: { ...process.env, ...GIT_ENV, PATH: `${f.bin}:${process.env.PATH}`, OMB_DATA_DIR: f.data },
+    });
+    const closed = new Promise((resolve) => child.on("close", resolve));
+    let sawUnmergedClean = false;
+    const started = Date.now();
+    while (child.exitCode === null && child.signalCode === null && Date.now() - started < 90_000) {
+      let status;
+      try { status = f.status(); } catch { status = null; }
+      if (status?.conflictPhase === "fixing" && existsSync(join(f.work, "a.txt"))) {
+        const text = readFileSync(join(f.work, "a.txt"), "utf8");
+        let unmerged = "";
+        try { unmerged = git(f.work, "diff", "--name-only", "--diff-filter=U"); } catch { unmerged = ""; }
+        if (text && !text.includes("<<<<<<<") && unmerged.split("\n").includes("a.txt")) {
+          assert.ok(status.conflicts?.includes("a.txt"), "live status still lists unmerged a.txt after markers are gone");
+          sawUnmergedClean = true;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const code = await closed;
+    assert.equal(code, 0, f.log());
+    assert.ok(sawUnmergedClean, "the fixer left a.txt unmerged with no markers while it was still running");
+    assert.equal(f.status().state, "ready");
   } finally {
     f.done();
   }

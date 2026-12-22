@@ -104,16 +104,16 @@ test("failure messages name the fixer and quote the CLI's last words", () => {
   assert.equal(fixerRunFailure({ code: 0 }), "");
 });
 
-test("asking in turn starts each AI from the work as it was, and stops at the first whose usage has not run out", () => {
+test("asking in turn starts each AI from the work as it was, and stops at the first whose usage has not run out", async () => {
   const chain = ["a", "b", "c"].map((id) => fixer("codex", { instanceId: id, name: id }));
   const runs = { a: { code: 1, stderr: "usage limit reached" }, b: { code: 2, stderr: "crash" }, c: { code: 0 } };
   const events = [];
-  const answer = askInTurn(chain, (each) => (events.push(`ask ${each.instanceId}`), runs[each.instanceId]), {
+  const answer = await askInTurn(chain, (each) => (events.push(`ask ${each.instanceId}`), runs[each.instanceId]), {
     log: (line) => events.push(line), restart: () => events.push("restart"),
   });
   assert.deepEqual({ id: answer?.fixer.instanceId, run: answer?.run }, { id: "b", run: runs.b });
   assert.deepEqual(events, ["ask a", "a's usage ran out", "restart", "ask b"]);
-  assert.deepEqual(askInTurn(chain.slice(0, 1), (each) => runs[each.instanceId]), { fixer: chain[0], run: runs.a, usageExhausted: true });
+  assert.deepEqual(await askInTurn(chain.slice(0, 1), (each) => runs[each.instanceId]), { fixer: chain[0], run: runs.a, usageExhausted: true });
 });
 
 test("stored backups keep one entry per engine account and drop broken ones", () => {

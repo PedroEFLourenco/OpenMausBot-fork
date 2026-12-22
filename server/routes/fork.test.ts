@@ -166,7 +166,8 @@ describe("fork routes", () => {
     expect((await call("/api/fork/update", "GET"))?.body).toEqual({ update: { state: "idle" } });
     expect((await call("/api/fork/update", "GET", undefined, botShell))?.status).toBe(403);
     mkdirSync(forkPaths(dir).updates, { recursive: true });
-    writeFileSync(forkPaths(dir).status, JSON.stringify({ state: "running", pid: process.pid }));
+    writeFileSync(forkPaths(dir).status, JSON.stringify({ state: "running", pid: process.pid, step: "conflicts", conflicts: ["a.ts"], conflictTotal: 2 }));
+    expect((await call("/api/fork/update", "GET"))?.body.update.prepareProgress).toEqual(expect.any(Number));
     for (const action of ["check", "prepare"]) expect((await call(`/api/fork/update/${action}`, "POST"))?.body.error).toBe("An update is already running.");
     writeFileSync(forkPaths(dir).status, JSON.stringify({ state: "available", behind: 3 }));
     expect((await call("/api/fork/update", "GET"))?.body.update).toMatchObject({ state: "available", behind: 3 });

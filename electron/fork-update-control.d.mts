@@ -23,10 +23,14 @@ export interface ForkUpdateStatus {
   conflicts?: string[];
   /** While the updater is in merge conflict work: whether the chosen AI is fixing or certifying the resolution. */
   conflictPhase?: "fixing" | "reviewing";
-  /** The current fix pass or review round number during conflict preparation. */
+  /** How many times this prepare has asked the chosen AI. The count only rises for the whole prepare session. */
   conflictTurn?: number;
   /** How many fix-then-review cycles have run when conflicts need more than one certification. */
   conflictRound?: number;
+  /** How many files were in conflict when merge conflict work started. */
+  conflictTotal?: number;
+  /** Prepare or install progress from 0 to 100 while state is "running" or "installing". */
+  prepareProgress?: number;
   /** While state is "installing": which action runs, so a later run can finish it if it was cut off. */
   installing?: "install" | "rollback";
   /** The saved version a rollback puts back, recorded before it starts. */
@@ -58,6 +62,8 @@ export type CheckFound =
   | { upstream: string; upstreamSubject: string; behind: number; checkedAt: string; pendingMove: boolean }
   | { failedStep: string };
 export function checkOutcome(last: ForkUpdateStatus, found: CheckFound): { patch: Partial<ForkUpdateStatus>; replace: boolean };
+export function computePrepareProgress(status: ForkUpdateStatus): number | undefined;
+export function applyPrepareProgress(next: ForkUpdateStatus, prev?: ForkUpdateStatus): ForkUpdateStatus;
 export function readUpdateStatus(dataDir: string): ForkUpdateStatus;
 export function readUpdateLog(dataDir: string, maxBytes?: number): string;
 /** An earlier build kept for a rollback. */
